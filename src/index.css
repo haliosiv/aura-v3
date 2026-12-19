@@ -1,0 +1,392 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    background: transparent !important;
+    background-color: transparent !important;
+    width: 100vw;
+    height: 100vh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+}
+
+/* ============================================================================
+ * Luminous Edge Glass Material & Interactive Motion Glow Engine
+ * Uses GPU-composited properties only (transform, opacity) for 60fps smoothness.
+ * ========================================================================== */
+
+.luminous-glass-shell {
+  --mx: 50%;
+  --my: 85%;
+  --glow-color: #438dff;
+  --glow-secondary: #8b5cf6;
+  --glow-intensity: 0.65;
+  --motion-duration: 2400ms;
+  --glass-bg: rgba(8, 15, 25, 0.84);
+  --edge-border-width: 1px;
+  --edge-border-color: rgba(255, 255, 255, 0.14);
+
+  position: relative;
+  background-color: var(--glass-bg);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  border: var(--edge-border-width) solid var(--edge-border-color);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05),
+    0 10px 28px rgba(0, 0, 0, 0.56);
+}
+
+/* Layer 1: Ambient reflection (soft radial sheen in upper inner corner) */
+.luminous-ambient-reflection {
+  background: radial-gradient(
+    110% 85% at 16% 0%,
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(255, 255, 255, 0.04) 42%,
+    transparent 72%
+  );
+}
+
+/* Layer 4a: Inner bottom glow gradient */
+.luminous-inner-glow {
+  background:
+    radial-gradient(
+      92% 78% at 32% 112%,
+      color-mix(in srgb, var(--glow-color) 72%, transparent) 0%,
+      transparent 68%
+    ),
+    radial-gradient(
+      92% 78% at 72% 112%,
+      color-mix(in srgb, var(--glow-secondary) 64%, transparent) 0%,
+      transparent 70%
+    );
+  opacity: calc(var(--glow-intensity) * 0.68);
+  will-change: transform, opacity;
+}
+
+/* Layer 4b: Crisp hairline edge light along bottom inner rim */
+.luminous-edge-line {
+  background: linear-gradient(
+    90deg,
+    transparent 4%,
+    color-mix(in srgb, var(--glow-color) 85%, white 15%) 28%,
+    color-mix(in srgb, var(--glow-secondary) 85%, white 15%) 72%,
+    transparent 96%
+  );
+  opacity: calc(0.35 + var(--glow-intensity) * 0.65);
+  will-change: transform, opacity;
+}
+
+/* Cursor-reactive inner spotlight following --mx / --my */
+.luminous-cursor-glow {
+  background: radial-gradient(
+    120px 64px at var(--mx) var(--my),
+    color-mix(in srgb, var(--glow-color) 55%, white 12%) 0%,
+    color-mix(in srgb, var(--glow-secondary) 32%, transparent) 46%,
+    transparent 78%
+  );
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity;
+}
+
+/* Orbital conic-gradient border ring (masked strictly to outer border perimeter) */
+.luminous-orbital-ring {
+  padding: 1.5px;
+  border-radius: inherit;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: calc(0.28 + var(--glow-intensity) * 0.62);
+}
+
+.luminous-orbital-spinner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 240%;
+  aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%);
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    var(--glow-color) 55deg,
+    var(--glow-secondary) 125deg,
+    transparent 190deg,
+    transparent 360deg
+  );
+  animation: aura-orbital-spin calc(var(--motion-duration) * 1.4) linear infinite;
+  will-change: transform;
+}
+
+/* Motion Engine Modes (GPU compositor: transform & opacity only) */
+.aura-motion-auto .luminous-inner-glow {
+  animation: aura-auto-drift var(--motion-duration) ease-in-out infinite;
+}
+
+.aura-motion-auto .luminous-edge-line {
+  animation: aura-edge-breathe var(--motion-duration) ease-in-out infinite;
+}
+
+.aura-motion-breathing .luminous-inner-glow {
+  animation: aura-breathing var(--motion-duration) ease-in-out infinite;
+}
+
+.aura-motion-breathing .luminous-edge-line {
+  animation: aura-edge-breathe var(--motion-duration) ease-in-out infinite;
+}
+
+.aura-motion-wave .luminous-inner-glow {
+  animation: aura-wave-sweep var(--motion-duration) ease-in-out infinite;
+}
+
+.aura-motion-wave .luminous-edge-line {
+  animation: aura-wave-line var(--motion-duration) ease-in-out infinite;
+}
+
+.aura-motion-audio .luminous-inner-glow {
+  animation: aura-audio-pulse calc(var(--motion-duration) * 0.72) cubic-bezier(0.32, 0.08, 0.24, 1) infinite;
+}
+
+.aura-motion-audio .luminous-edge-line {
+  animation: aura-audio-line calc(var(--motion-duration) * 0.72) cubic-bezier(0.32, 0.08, 0.24, 1) infinite;
+}
+
+.aura-motion-idle .luminous-inner-glow {
+  opacity: calc(var(--glow-intensity) * 0.36);
+}
+
+.aura-motion-idle .luminous-edge-line {
+  opacity: calc(0.2 + var(--glow-intensity) * 0.32);
+}
+
+/* One-shot glow ripple burst triggered from bottom edge */
+.luminous-burst-ripple {
+  background: radial-gradient(
+    85% 95% at 50% 100%,
+    color-mix(in srgb, var(--glow-color) 85%, white 18%) 0%,
+    color-mix(in srgb, var(--glow-secondary) 55%, transparent) 45%,
+    transparent 76%
+  );
+  animation: aura-glow-burst 680ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.luminous-burst-edge {
+  background: linear-gradient(
+    90deg,
+    transparent 2%,
+    color-mix(in srgb, var(--glow-color) 90%, white 35%) 35%,
+    color-mix(in srgb, var(--glow-secondary) 90%, white 35%) 65%,
+    transparent 98%
+  );
+  animation: aura-burst-edge 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes aura-auto-drift {
+  0%,
+  100% {
+    transform: translate3d(-4%, 2px, 0) scaleX(0.96);
+    opacity: calc(var(--glow-intensity) * 0.56);
+  }
+  50% {
+    transform: translate3d(4%, -1px, 0) scaleX(1.06);
+    opacity: calc(var(--glow-intensity) * 0.86);
+  }
+}
+
+@keyframes aura-breathing {
+  0%,
+  100% {
+    transform: scale3d(0.94, 0.88, 1);
+    opacity: calc(var(--glow-intensity) * 0.44);
+  }
+  50% {
+    transform: scale3d(1.08, 1.12, 1);
+    opacity: calc(var(--glow-intensity) * 0.92);
+  }
+}
+
+@keyframes aura-edge-breathe {
+  0%,
+  100% {
+    transform: scaleX(0.86);
+    opacity: calc(0.28 + var(--glow-intensity) * 0.36);
+  }
+  50% {
+    transform: scaleX(1);
+    opacity: calc(0.45 + var(--glow-intensity) * 0.55);
+  }
+}
+
+@keyframes aura-wave-sweep {
+  0% {
+    transform: translate3d(-26%, 0, 0) scaleX(0.88);
+    opacity: calc(var(--glow-intensity) * 0.45);
+  }
+  50% {
+    transform: translate3d(26%, -1px, 0) scaleX(1.06);
+    opacity: calc(var(--glow-intensity) * 0.9);
+  }
+  100% {
+    transform: translate3d(-26%, 0, 0) scaleX(0.88);
+    opacity: calc(var(--glow-intensity) * 0.45);
+  }
+}
+
+@keyframes aura-wave-line {
+  0% {
+    transform: translate3d(-18%, 0, 0) scaleX(0.75);
+    opacity: calc(0.35 + var(--glow-intensity) * 0.45);
+  }
+  50% {
+    transform: translate3d(18%, 0, 0) scaleX(0.95);
+    opacity: calc(0.5 + var(--glow-intensity) * 0.5);
+  }
+  100% {
+    transform: translate3d(-18%, 0, 0) scaleX(0.75);
+    opacity: calc(0.35 + var(--glow-intensity) * 0.45);
+  }
+}
+
+@keyframes aura-orbital-spin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+@keyframes aura-audio-pulse {
+  0%,
+  100% {
+    transform: scale3d(0.92, 0.85, 1);
+    opacity: calc(var(--glow-intensity) * 0.42);
+  }
+  20% {
+    transform: scale3d(1.1, 1.18, 1);
+    opacity: calc(var(--glow-intensity) * 0.96);
+  }
+  38% {
+    transform: scale3d(0.97, 0.94, 1);
+    opacity: calc(var(--glow-intensity) * 0.58);
+  }
+  56% {
+    transform: scale3d(1.06, 1.1, 1);
+    opacity: calc(var(--glow-intensity) * 0.85);
+  }
+}
+
+@keyframes aura-audio-line {
+  0%,
+  100% {
+    transform: scaleX(0.74);
+    opacity: calc(0.28 + var(--glow-intensity) * 0.3);
+  }
+  20% {
+    transform: scaleX(1.02);
+    opacity: 1;
+  }
+  38% {
+    transform: scaleX(0.84);
+    opacity: calc(0.4 + var(--glow-intensity) * 0.4);
+  }
+  56% {
+    transform: scaleX(0.96);
+    opacity: calc(0.5 + var(--glow-intensity) * 0.5);
+  }
+}
+
+@keyframes aura-glow-burst {
+  0% {
+    transform: translate3d(0, 6px, 0) scale3d(0.72, 0.45, 1);
+    opacity: 0.95;
+  }
+  45% {
+    opacity: 0.78;
+  }
+  100% {
+    transform: translate3d(0, -10px, 0) scale3d(1.38, 1.35, 1);
+    opacity: 0;
+  }
+}
+
+@keyframes aura-burst-edge {
+  0% {
+    transform: scaleX(0.35);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleX(1.05);
+    opacity: 0;
+  }
+}
+
+/* RAM & GPU Optimization: pause continuous CSS animations when idle, sleeping (>30s), or in Presentation Mode */
+.aura-animations-paused,
+.aura-animations-paused *:not(.luminous-burst-ripple):not(.luminous-burst-edge),
+.aura-sleeping,
+.aura-sleeping *:not(.luminous-burst-ripple):not(.luminous-burst-edge) {
+  animation-play-state: paused !important;
+  will-change: auto !important;
+}
+
+/* Suspend heavy GPU compositor effects while hidden (Presentation Mode / hidden window) */
+.aura-gpu-suspended,
+.aura-gpu-suspended * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  will-change: auto !important;
+}
+
+/* Mini Equalizer Bars (GPU scaleY only) */
+.aura-eq-bar {
+  animation: aura-eq-bounce 760ms ease-in-out infinite;
+  will-change: transform;
+}
+.aura-eq-bar-0 {
+  animation-delay: 0ms;
+}
+.aura-eq-bar-1 {
+  animation-delay: 160ms;
+}
+.aura-eq-bar-2 {
+  animation-delay: 320ms;
+}
+.aura-eq-bar-3 {
+  animation-delay: 110ms;
+}
+
+@keyframes aura-eq-bounce {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+/* Subtle custom scrollbar for Expanded Luminous Stack */
+.aura-stack-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.aura-stack-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.aura-stack-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+

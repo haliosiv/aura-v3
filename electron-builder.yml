@@ -1,0 +1,32 @@
+appId: com.aura.v3
+productName: Aura V3
+npmRebuild: false
+directories:
+  output: release
+asar: true
+files:
+  - dist/**
+  - dist-electron/**
+  - assets/**
+  - package.json
+win:
+  icon: assets/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  perMachine: false
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  differentialPackage: store-asar
+  artifactName: Aura-V3-Setup-${version}.${ext}
+portable:
+  artifactName: Aura-V3-Portable-${version}.${ext}
+publish:
+  provider: github
+  owner: haliosiv
+  repo: aura-v3

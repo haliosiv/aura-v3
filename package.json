@@ -1,0 +1,40 @@
+{
+  "name": "aura-v3",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Aura V3 Luminous Edge Glass floating desktop overlay for Windows 11",
+  "author": "Aura V3",
+  "type": "module",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "dev": "node scripts/build-electron.mjs && concurrently -k -n vite,electron -c cyan,magenta \"vite\" \"wait-on http://localhost:1420 && node scripts/run-electron.mjs --dev\"",
+    "build": "tsc && tsc -p tsconfig.electron.json && node scripts/build-electron.mjs && vite build",
+    "preview": "vite preview",
+    "start": "npm run build && node scripts/run-electron.mjs",
+    "dist:win": "npm run build && electron-builder --win"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "framer-motion": "^12.6.0",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.5.0",
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
+    "electron": "^35.2.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.25.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.3.0",
+    "wait-on": "^8.0.3"
+  }
+}
