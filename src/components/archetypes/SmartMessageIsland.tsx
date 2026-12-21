@@ -94,6 +94,7 @@ export function SmartMessageIsland() {
   const openConversation = useAuraStore((s) => s.openConversation);
   const muteMessageApp = useAuraStore((s) => s.muteMessageApp);
   const dismissMessage = useAuraStore((s) => s.dismissMessage);
+  const setMessageHoverPaused = useAuraStore((s) => s.setMessageHoverPaused);
 
   const getEffectiveModeForApp = usePrivacyStore(
     (s) => s.getEffectiveModeForApp,
@@ -189,8 +190,14 @@ export function SmartMessageIsland() {
         animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
         exit={{ opacity: 0, scale: 0.92, filter: "blur(4px)" }}
         transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-        onMouseEnter={() => setHoveredReveal(true)}
-        onMouseLeave={() => setHoveredReveal(false)}
+        onMouseEnter={() => {
+          setHoveredReveal(true);
+          setMessageHoverPaused(true);
+        }}
+        onMouseLeave={() => {
+          setHoveredReveal(false);
+          setMessageHoverPaused(false);
+        }}
         onClick={() => {
           if (privacyMode === "sender" && !clickedReveal) {
             setClickedReveal(true);
@@ -232,8 +239,14 @@ export function SmartMessageIsland() {
         animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
         exit={{ opacity: 0, y: -6, scale: 0.92, filter: "blur(4px)" }}
         transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-        onMouseEnter={() => setHoveredReveal(true)}
-        onMouseLeave={() => setHoveredReveal(false)}
+        onMouseEnter={() => {
+          setHoveredReveal(true);
+          setMessageHoverPaused(true);
+        }}
+        onMouseLeave={() => {
+          setHoveredReveal(false);
+          setMessageHoverPaused(false);
+        }}
         onClick={() => {
           if (privacyMode === "sender" && !clickedReveal) {
             setClickedReveal(true);

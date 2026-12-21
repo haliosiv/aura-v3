@@ -55,7 +55,6 @@ export function IslandPill() {
   const [isDocHidden, setIsDocHidden] = useState(() =>
     typeof document !== "undefined" ? document.hidden : false,
   );
-  const [clickCount, setClickCount] = useState(0);
 
   const theme = useThemeStore((s) => s.theme);
   const burstId = useThemeStore((s) => s.burstId);
@@ -324,7 +323,6 @@ export function IslandPill() {
   const handleIdleClick = () => {
     if (activeMode !== "idle") return;
     wakeIsland();
-    setClickCount((prev) => prev + 1);
     triggerGlowBurst();
   };
 
@@ -510,8 +508,8 @@ export function IslandPill() {
         aria-label="Aura V3 Luminous Island"
         className={[
           isMinimizedLine
-            ? "pointer-events-auto relative z-10 cursor-pointer px-5 pt-0 pb-2.5 outline-none"
-            : "luminous-glass-shell pointer-events-auto relative z-10 mt-2 text-zinc-100 outline-none transition-[border-color,box-shadow] duration-200",
+            ? "pointer-events-auto relative z-10 cursor-pointer px-6 pt-0 pb-3 outline-none"
+            : "luminous-glass-shell pointer-events-auto relative z-10 pt-0 text-zinc-100 outline-none transition-[border-color,box-shadow] duration-200",
           !isMinimizedLine && activeMode === "idle" ? "cursor-pointer" : "",
           !isMinimizedLine ? motionClass : "",
           animationsPaused ? "aura-animations-paused" : "",
@@ -586,7 +584,7 @@ export function IslandPill() {
 
       {/* Morphing Archetype Content */}
       <div className="relative z-10">
-        <AnimatePresence mode="popLayout" initial={false}>
+        <AnimatePresence mode="wait" initial={false}>
           {activeMode === "message" ? (
             <SmartMessageIsland key="archetype-message" />
           ) : activeMode === "media" ? (
@@ -599,10 +597,10 @@ export function IslandPill() {
             <motion.div
               key="archetype-minimized-line"
               layout
-              initial={{ opacity: 0, scaleX: 0.7 }}
-              animate={{ opacity: isSleeping ? 0.45 : 0.9, scaleX: 1 }}
+              initial={{ opacity: 0, scaleX: 0.75 }}
+              animate={{ opacity: isSleeping ? 0.45 : 0.92, scaleX: 1 }}
               exit={{ opacity: 0, scaleX: 0.85 }}
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               className="flex items-center justify-center"
               title="Arahkan kursor untuk membuka Aura V3"
             >
@@ -673,13 +671,7 @@ export function IslandPill() {
                     exit={{ opacity: 0, y: -4 }}
                     className="flex items-center gap-2 text-[11px] font-medium text-zinc-300/85 tabular-nums"
                   >
-                    <span>
-                      {clickCount > 0
-                        ? `Klik #${clickCount}`
-                        : isHovered
-                          ? "Interaktif"
-                          : activePreset.name}
-                    </span>
+                    <span>{activePreset.name}</span>
                     {(isHovered || notifications.length > 0) && (
                       <button
                         type="button"

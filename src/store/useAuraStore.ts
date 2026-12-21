@@ -210,6 +210,7 @@ interface AuraStoreState {
   removeNotificationById: (id: string) => void;
   clearStack: () => void;
   setStackHoverPaused: (paused: boolean) => void;
+  setMessageHoverPaused: (paused: boolean) => void;
 
   scheduleAutoDismiss: (delayMs: number) => void;
   cleanupTimers: () => void;
@@ -1068,6 +1069,14 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
       if (get().activeMode === "stack" && get().notifications.length > 0) {
         get().scheduleAutoDismiss(6500);
       }
+    }
+  },
+
+  setMessageHoverPaused: (paused) => {
+    if (paused) {
+      clearManagedTimer();
+    } else if (get().activeMode === "message" && get().messageLevel < 3) {
+      get().scheduleAutoDismiss(5000);
     }
   },
 
