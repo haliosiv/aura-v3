@@ -391,6 +391,8 @@ export function IslandPill() {
     : "aura-motion-idle";
 
   const activePreset = AURA_PRESETS[theme.preset];
+  const isMinimizedLine =
+    activeMode === "idle" && !isHovered && !studioNotice;
 
   const dynamicStyle: PillCssVars = {
     "--glow-color": resolvedColor,
@@ -488,7 +490,11 @@ export function IslandPill() {
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onPointerMove={handlePointerMove}
-        style={{ ...dynamicStyle, transformOrigin: "top center" }}
+        style={
+          isMinimizedLine
+            ? { transformOrigin: "top center" }
+            : { ...dynamicStyle, transformOrigin: "top center" }
+        }
         initial={{ opacity: 0, y: -14, scaleX: 0.84, scaleY: 0.72 }}
         animate={{
           opacity: 1,
@@ -503,23 +509,26 @@ export function IslandPill() {
         }}
         aria-label="Aura V3 Luminous Island"
         className={[
-          "luminous-glass-shell pointer-events-auto relative z-10 text-zinc-100 outline-none",
-          "transition-[border-color,box-shadow] duration-200",
-          activeMode === "idle" ? "cursor-pointer" : "",
-          motionClass,
+          isMinimizedLine
+            ? "pointer-events-auto relative z-10 cursor-pointer px-5 pt-0.5 pb-2.5 outline-none"
+            : "luminous-glass-shell pointer-events-auto relative z-10 text-zinc-100 outline-none transition-[border-color,box-shadow] duration-200",
+          !isMinimizedLine && activeMode === "idle" ? "cursor-pointer" : "",
+          !isMinimizedLine ? motionClass : "",
           animationsPaused ? "aura-animations-paused" : "",
           isSleeping ? "aura-sleeping" : "",
           gpuSuspended ? "aura-gpu-suspended" : "",
         ].join(" ")}
       >
       {/* Layer 1: Ambient reflection */}
-      <span
-        aria-hidden="true"
-        className="luminous-ambient-reflection pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
-      />
+      {!isMinimizedLine && (
+        <span
+          aria-hidden="true"
+          className="luminous-ambient-reflection pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
+        />
+      )}
 
       {/* Layer 3 (orbital mode): Conic-gradient perimeter ring */}
-      {glowEnabled && resolvedAnimation === "orbital" && (
+      {!isMinimizedLine && glowEnabled && resolvedAnimation === "orbital" && (
         <span
           aria-hidden="true"
           className="luminous-orbital-ring pointer-events-none absolute -inset-px overflow-hidden rounded-[inherit]"
@@ -529,10 +538,11 @@ export function IslandPill() {
       )}
 
       {/* Layer 4: Inner glow gradient + cursor-reactive spotlight + edge hairline */}
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
-      >
+      {!isMinimizedLine && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
+        >
         {glowEnabled && (
           <>
             <span
@@ -572,6 +582,7 @@ export function IslandPill() {
           </span>
         )}
       </span>
+      )}
 
       {/* Morphing Archetype Content */}
       <div className="relative z-10">
@@ -584,6 +595,27 @@ export function IslandPill() {
             <SystemStateIsland key="archetype-system" />
           ) : activeMode === "stack" ? (
             <LuminousStackIsland key="archetype-stack" />
+          ) : isMinimizedLine ? (
+            <motion.div
+              key="archetype-minimized-line"
+              layout
+              initial={{ opacity: 0, scaleX: 0.7 }}
+              animate={{ opacity: isSleeping ? 0.45 : 0.9, scaleX: 1 }}
+              exit={{ opacity: 0, scaleX: 0.85 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="flex items-center justify-center"
+              title="Arahkan kursor untuk membuka Aura V3"
+            >
+              <span
+                className="block h-[5px] w-[96px] rounded-full border border-white/20"
+                style={{
+                  background: `linear-gradient(90deg, ${resolvedColor}CC, ${resolvedSecondary}CC)`,
+                  boxShadow: glowEnabled
+                    ? `0 2px 10px ${hexToRgba(resolvedColor, 0.45)}`
+                    : undefined,
+                }}
+              />
+            </motion.div>
           ) : (
             <motion.div
               key="archetype-idle"

@@ -67,7 +67,7 @@ app.enableSandbox();
 
 const ISLAND_WIDTH = 540;
 const ISLAND_HEIGHT = 460;
-const TOP_OFFSET_PX = 12;
+const TOP_OFFSET_PX = 2;
 
 let islandWindow: BrowserWindow | null = null;
 let studioWindow: BrowserWindow | null = null;
