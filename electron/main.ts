@@ -409,8 +409,11 @@ function createIslandWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: ISLAND_WIDTH,
     height: ISLAND_HEIGHT,
+    title: "",
+    type: "toolbar",
     frame: false,
     thickFrame: false,
+    roundedCorners: false,
     transparent: true,
     alwaysOnTop: true,
     skipTaskbar: true,
