@@ -1,15 +1,22 @@
-import { app } from "electron";
+import { app, safeStorage } from "electron";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { AuraTheme, PrivacySyncPayload } from "../src/types/aura";
 
 export interface PersistedAuraConfig {
+  configVersion: number;
   theme: AuraTheme;
   privacy: PrivacySyncPayload;
+  launchAtStartup?: boolean;
+  onboardingCompleted?: boolean;
   bridgeToken?: string;
+  bridgeTokenEncrypted?: string;
 }
 
+export const CURRENT_CONFIG_VERSION = 2;
+
 export const DEFAULT_PERSISTED_CONFIG: PersistedAuraConfig = {
+  configVersion: CURRENT_CONFIG_VERSION,
   theme: {
     preset: "aurora",
     material: "luminous-glass",
@@ -35,7 +42,11 @@ export const DEFAULT_PERSISTED_CONFIG: PersistedAuraConfig = {
     mode: "full",
     previousNonPresentationMode: "full",
     excludedApps: [],
+    appModeOverrides: {},
+    respectWindowsFocus: true,
   },
+  launchAtStartup: false,
+  onboardingCompleted: false,
 };
 
 const SAVE_DEBOUNCE_MS = 300;
@@ -72,12 +83,28 @@ function mergeWithDefaults(raw: unknown): PersistedAuraConfig {
       ? (obj.privacy as Partial<PrivacySyncPayload>)
       : {};
 
-  const bridgeToken =
+  let bridgeToken =
     typeof obj.bridgeToken === "string" && obj.bridgeToken.trim().length > 0
       ? obj.bridgeToken.trim()
       : undefined;
 
+  if (
+    !bridgeToken &&
+    typeof obj.bridgeTokenEncrypted === "string" &&
+    obj.bridgeTokenEncrypted.trim().length > 0 &&
+    safeStorage.isEncryptionAvailable()
+  ) {
+    try {
+      bridgeToken = safeStorage
+        .decryptString(Buffer.from(obj.bridgeTokenEncrypted.trim(), "base64"))
+        .trim();
+    } catch {
+      bridgeToken = undefined;
+    }
+  }
+
   return {
+    configVersion: CURRENT_CONFIG_VERSION,
     theme: {
       preset: rawTheme.preset ?? DEFAULT_PERSISTED_CONFIG.theme.preset,
       material: "luminous-glass",
@@ -104,7 +131,25 @@ function mergeWithDefaults(raw: unknown): PersistedAuraConfig {
             (item): item is string => typeof item === "string",
           )
         : [],
+      appModeOverrides:
+        rawPrivacy.appModeOverrides &&
+        typeof rawPrivacy.appModeOverrides === "object" &&
+        !Array.isArray(rawPrivacy.appModeOverrides)
+          ? rawPrivacy.appModeOverrides
+          : {},
+      respectWindowsFocus:
+        typeof rawPrivacy.respectWindowsFocus === "boolean"
+          ? rawPrivacy.respectWindowsFocus
+          : true,
     },
+    launchAtStartup:
+      typeof obj.launchAtStartup === "boolean"
+        ? obj.launchAtStartup
+        : DEFAULT_PERSISTED_CONFIG.launchAtStartup,
+    onboardingCompleted:
+      typeof obj.onboardingCompleted === "boolean"
+        ? obj.onboardingCompleted
+        : DEFAULT_PERSISTED_CONFIG.onboardingCompleted,
     ...(bridgeToken ? { bridgeToken } : {}),
   };
 }
@@ -125,8 +170,25 @@ async function atomicWriteConfig(config: PersistedAuraConfig): Promise<void> {
   const dir = path.dirname(configPath);
   const tmpPath = `${configPath}.${process.pid}.tmp`;
 
+  const configToWrite: PersistedAuraConfig = {
+    configVersion: CURRENT_CONFIG_VERSION,
+    theme: config.theme,
+    privacy: config.privacy,
+    launchAtStartup: Boolean(config.launchAtStartup),
+    onboardingCompleted: Boolean(config.onboardingCompleted),
+  };
+  if (config.bridgeToken) {
+    if (safeStorage.isEncryptionAvailable()) {
+      configToWrite.bridgeTokenEncrypted = safeStorage
+        .encryptString(config.bridgeToken)
+        .toString("base64");
+    } else {
+      configToWrite.bridgeToken = config.bridgeToken;
+    }
+  }
+
   await fs.mkdir(dir, { recursive: true });
-  const serialized = JSON.stringify(config, null, 2);
+  const serialized = JSON.stringify(configToWrite, null, 2);
   await fs.writeFile(tmpPath, serialized, "utf8");
   await fs.rename(tmpPath, configPath);
 }

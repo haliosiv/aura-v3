@@ -1,22 +1,54 @@
-import { app, BrowserWindow, powerMonitor } from "electron";
+import { type BrowserWindow } from "electron";
 import crypto from "node:crypto";
-import fs from "node:fs";
 import http from "node:http";
-import path from "node:path";
+import { validateAndNormalizeNotification } from "../src/lib/notifications";
+import type { UniversalNotification } from "../src/types/aura";
+import {
+  evaluatePrivacyShieldInMain,
+  type PrivacyEvaluationContext,
+} from "./privacyShield";
 
 const BRIDGE_HOST = "127.0.0.1";
 const BRIDGE_PORT = 47821;
 const MAX_BODY_BYTES = 16 * 1024;
-const PARTIAL_EXT_RE = /\.(crdownload|part|tmp)$/i;
+const RATE_LIMIT_MAX_REQUESTS = 60;
+const RATE_LIMIT_WINDOW_MS = 10_000;
 
-export interface ConnectNotificationPayload {
-  app: "WhatsApp" | "Gmail" | "Telegram" | "Discord";
-  sender: string;
-  subject?: string;
-  preview?: string;
-  body: string;
-  timestamp?: string;
+export class SlidingWindowRateLimiter {
+  private readonly timestamps: number[] = [];
+  private readonly maxRequests: number;
+  private readonly windowMs: number;
+
+  constructor(
+    maxRequests = RATE_LIMIT_MAX_REQUESTS,
+    windowMs = RATE_LIMIT_WINDOW_MS,
+  ) {
+    this.maxRequests = maxRequests;
+    this.windowMs = windowMs;
+  }
+
+  public allow(now = Date.now()): boolean {
+    while (
+      this.timestamps.length > 0 &&
+      now - this.timestamps[0] > this.windowMs
+    ) {
+      this.timestamps.shift();
+    }
+    if (this.timestamps.length >= this.maxRequests) {
+      return false;
+    }
+    this.timestamps.push(now);
+    return true;
+  }
+
+  public reset(): void {
+    this.timestamps.length = 0;
+  }
 }
+
+const bridgeRateLimiter = new SlidingWindowRateLimiter();
+
+export type ConnectNotificationPayload = UniversalNotification;
 
 export interface ConnectMediaPayload {
   title: string;
@@ -35,20 +67,11 @@ export interface ConnectSystemStatePayload {
   percent?: number;
 }
 
-interface ActiveDownloadEntry {
-  baseName: string;
-  lastSize: number;
-  percent: number;
-  cleanupTimer?: NodeJS.Timeout;
-}
-
 let bridgeServer: http.Server | null = null;
-let downloadsWatcher: fs.FSWatcher | null = null;
-let powerListenersRegistered = false;
-let onAcHandler: (() => void) | null = null;
-let onBatteryHandler: (() => void) | null = null;
-
-const activeDownloads = new Map<string, ActiveDownloadEntry>();
+let bridgeListening = false;
+let bridgeLastEventAt: string | null = null;
+let bridgeLastError: string | undefined;
+let bridgeTokenRequired = false;
 
 function sendToIsland(
   getWindow: () => BrowserWindow | null,
@@ -64,30 +87,6 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function isValidMessageApp(value: unknown): value is string {
-  if (!isNonEmptyString(value)) return false;
-  const lower = value.trim().toLowerCase();
-  return (
-    lower === "whatsapp" ||
-    lower === "wa" ||
-    lower === "gmail" ||
-    lower === "mail" ||
-    lower === "telegram" ||
-    lower === "tg" ||
-    lower === "discord"
-  );
-}
-
-function normalizeMessageApp(
-  value: string,
-): ConnectNotificationPayload["app"] {
-  const lower = value.trim().toLowerCase();
-  if (lower === "gmail" || lower === "mail") return "Gmail";
-  if (lower === "telegram" || lower === "tg") return "Telegram";
-  if (lower === "discord") return "Discord";
-  return "WhatsApp";
-}
-
 function tokensMatch(expected: string, provided: string): boolean {
   const expectedBuf = Buffer.from(expected, "utf8");
   const providedBuf = Buffer.from(provided, "utf8");
@@ -97,115 +96,10 @@ function tokensMatch(expected: string, provided: string): boolean {
   return crypto.timingSafeEqual(expectedBuf, providedBuf);
 }
 
-function setupPowerMonitor(getWindow: () => BrowserWindow | null): void {
-  if (powerListenersRegistered) return;
-  powerListenersRegistered = true;
-
-  onAcHandler = () => {
-    sendToIsland(getWindow, "aura:power-state", { onAc: true });
-  };
-
-  onBatteryHandler = () => {
-    sendToIsland(getWindow, "aura:power-state", { onAc: false });
-  };
-
-  powerMonitor.on("on-ac", onAcHandler);
-  powerMonitor.on("on-battery", onBatteryHandler);
-}
-
-function setupDownloadsWatcher(getWindow: () => BrowserWindow | null): void {
-  let downloadsDir: string;
-  try {
-    downloadsDir = app.getPath("downloads");
-    if (!fs.existsSync(downloadsDir)) return;
-  } catch {
-    return;
-  }
-
-  try {
-    downloadsWatcher = fs.watch(
-      downloadsDir,
-      { persistent: false },
-      (_eventType, rawFilename) => {
-        if (!rawFilename) return;
-        const filename = String(rawFilename);
-        const fullPath = path.join(downloadsDir, filename);
-
-        if (PARTIAL_EXT_RE.test(filename)) {
-          const baseName = filename.replace(PARTIAL_EXT_RE, "");
-
-          void fs.promises
-            .stat(fullPath)
-            .then((stats) => {
-              const existing = activeDownloads.get(baseName);
-              if (existing?.cleanupTimer) {
-                clearTimeout(existing.cleanupTimer);
-              }
-
-              const nextPercent = existing
-                ? stats.size > existing.lastSize
-                  ? Math.min(96, existing.percent + 14)
-                  : existing.percent
-                : 18;
-
-              const cleanupTimer = setTimeout(() => {
-                activeDownloads.delete(baseName);
-              }, 15_000);
-
-              activeDownloads.set(baseName, {
-                baseName,
-                lastSize: stats.size,
-                percent: nextPercent,
-                cleanupTimer,
-              });
-
-              sendToIsland(getWindow, "aura:system-state", {
-                kind: "download",
-                title: "Mengunduh File",
-                subtitle: baseName,
-                percent: nextPercent,
-              } satisfies ConnectSystemStatePayload);
-            })
-            .catch(() => {
-              // File may have already finished renaming to its final name
-            });
-          return;
-        }
-
-        // Check if this completed file matches an active partial download
-        const matchingKey = Array.from(activeDownloads.keys()).find(
-          (baseName) =>
-            filename === baseName || filename.startsWith(`${baseName}.`),
-        );
-
-        if (matchingKey && fs.existsSync(fullPath)) {
-          const entry = activeDownloads.get(matchingKey);
-          if (entry?.cleanupTimer) {
-            clearTimeout(entry.cleanupTimer);
-          }
-          activeDownloads.delete(matchingKey);
-
-          sendToIsland(getWindow, "aura:system-state", {
-            kind: "success",
-            title: "Unduhan Selesai",
-            subtitle: filename,
-            percent: 100,
-          } satisfies ConnectSystemStatePayload);
-        }
-      },
-    );
-
-    downloadsWatcher.on("error", () => {
-      // Ignore transient watcher errors on Windows
-    });
-  } catch {
-    downloadsWatcher = null;
-  }
-}
-
 function handleBridgeEvent(
   getWindow: () => BrowserWindow | null,
   body: Record<string, unknown>,
+  getPrivacyContext?: () => PrivacyEvaluationContext,
 ): { ok: true; forwarded: string } | { ok: false; error: string } {
   if (!isNonEmptyString(body.type)) {
     return { ok: false, error: "Field `type` wajib diisi." };
@@ -214,38 +108,25 @@ function handleBridgeEvent(
   const eventType = body.type.trim().toLowerCase();
 
   if (eventType === "notification") {
-    if (!isValidMessageApp(body.app)) {
-      return {
-        ok: false,
-        error:
-          "Field `app` wajib diisi (WhatsApp, Gmail, Telegram, atau Discord).",
-      };
-    }
-    if (!isNonEmptyString(body.sender)) {
-      return { ok: false, error: "Field `sender` wajib diisi." };
-    }
-    const hasBody = isNonEmptyString(body.body);
-    const hasPreview = isNonEmptyString(body.preview);
-    if (!hasBody && !hasPreview) {
-      return { ok: false, error: "Field `body` atau `preview` wajib diisi." };
+    const validated = validateAndNormalizeNotification(body, {
+      defaultSource: "http-bridge",
+    });
+    if (!validated.ok) {
+      return { ok: false, error: validated.error };
     }
 
-    const messageBody = hasBody
-      ? (body.body as string).trim()
-      : (body.preview as string).trim();
+    const privacyContext = getPrivacyContext?.();
+    const evaluated = privacyContext
+      ? evaluatePrivacyShieldInMain(validated.notification, privacyContext)
+      : { suppressed: false, notification: validated.notification };
 
-    const payload: ConnectNotificationPayload = {
-      app: normalizeMessageApp(body.app),
-      sender: body.sender.trim(),
-      subject: isNonEmptyString(body.subject) ? body.subject.trim() : undefined,
-      preview: hasPreview ? (body.preview as string).trim() : messageBody,
-      body: messageBody,
-      timestamp: isNonEmptyString(body.timestamp)
-        ? body.timestamp.trim()
-        : "Baru saja",
-    };
+    if (evaluated.suppressed) {
+      bridgeLastEventAt = new Date().toISOString();
+      return { ok: true, forwarded: "suppressed_by_privacy_shield" };
+    }
 
-    sendToIsland(getWindow, "aura:notification", payload);
+    bridgeLastEventAt = new Date().toISOString();
+    sendToIsland(getWindow, "aura:notification", evaluated.notification);
     return { ok: true, forwarded: "notification" };
   }
 
@@ -398,6 +279,7 @@ function setCorsHeaders(
 function setupLocalEventBridge(
   getWindow: () => BrowserWindow | null,
   getBridgeToken: () => string | undefined,
+  getPrivacyContext?: () => PrivacyEvaluationContext,
 ): void {
   if (bridgeServer) return;
 
@@ -426,6 +308,21 @@ function setupLocalEventBridge(
     }
 
     if (req.method === "POST" && requestPath === "/event") {
+      if (!bridgeRateLimiter.allow()) {
+        res.writeHead(429, {
+          "Content-Type": "application/json",
+          "Retry-After": "10",
+        });
+        res.end(
+          JSON.stringify({
+            ok: false,
+            error: "Rate limit exceeded on local bridge",
+          }),
+        );
+        req.resume();
+        return;
+      }
+
       const expectedToken = getBridgeToken();
       if (expectedToken) {
         const headerVal = req.headers["x-aura-token"];
@@ -506,6 +403,7 @@ function setupLocalEventBridge(
           const result = handleBridgeEvent(
             getWindow,
             parsed as Record<string, unknown>,
+            getPrivacyContext,
           );
           res.writeHead(result.ok ? 200 : 400, {
             "Content-Type": "application/json",
@@ -523,8 +421,14 @@ function setupLocalEventBridge(
     res.end(JSON.stringify({ ok: false, error: "Not found" }));
   });
 
-  bridgeServer.on("error", () => {
-    // Keep app running even if port 47821 is already bound by another process
+  bridgeServer.on("listening", () => {
+    bridgeListening = true;
+    bridgeLastError = undefined;
+  });
+
+  bridgeServer.on("error", (err) => {
+    bridgeListening = false;
+    bridgeLastError = err instanceof Error ? err.message : "Bridge error";
   });
 
   bridgeServer.listen(BRIDGE_PORT, BRIDGE_HOST);
@@ -533,35 +437,27 @@ function setupLocalEventBridge(
 export function startAuraConnect(
   getWindow: () => BrowserWindow | null,
   getBridgeToken: () => string | undefined = () => undefined,
+  getPrivacyContext?: () => PrivacyEvaluationContext,
 ): void {
-  setupPowerMonitor(getWindow);
-  setupDownloadsWatcher(getWindow);
-  setupLocalEventBridge(getWindow, getBridgeToken);
+  bridgeTokenRequired = Boolean(getBridgeToken());
+  setupLocalEventBridge(getWindow, getBridgeToken, getPrivacyContext);
 }
 
 export function stopAuraConnect(): void {
-  if (onAcHandler) {
-    powerMonitor.removeListener("on-ac", onAcHandler);
-    onAcHandler = null;
-  }
-  if (onBatteryHandler) {
-    powerMonitor.removeListener("on-battery", onBatteryHandler);
-    onBatteryHandler = null;
-  }
-  powerListenersRegistered = false;
-
-  if (downloadsWatcher) {
-    downloadsWatcher.close();
-    downloadsWatcher = null;
-  }
-
-  for (const entry of activeDownloads.values()) {
-    if (entry.cleanupTimer) clearTimeout(entry.cleanupTimer);
-  }
-  activeDownloads.clear();
-
+  bridgeListening = false;
   if (bridgeServer) {
     bridgeServer.close();
     bridgeServer = null;
   }
+}
+
+export function getBridgeStatus() {
+  return {
+    active: Boolean(bridgeServer && bridgeListening),
+    host: BRIDGE_HOST,
+    port: BRIDGE_PORT,
+    tokenRequired: bridgeTokenRequired,
+    lastEventAt: bridgeLastEventAt,
+    lastError: bridgeLastError,
+  };
 }

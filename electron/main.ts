@@ -9,20 +9,48 @@ import {
 } from "electron";
 import path from "node:path";
 import {
+  CURRENT_CONFIG_VERSION,
   DEFAULT_PERSISTED_CONFIG,
   flushPendingConfigSave,
   loadAuraConfig,
   scheduleConfigSave,
 } from "./config";
-import { startAuraConnect, stopAuraConnect } from "./connect";
+import { sharedWindowsAppIdentityResolver } from "./appIdentityResolver";
+import {
+  getBridgeStatus,
+  startAuraConnect,
+  stopAuraConnect,
+} from "./connect";
+import {
+  createBatteryProvider,
+  createDisplayProvider,
+  createDownloadsProvider,
+  createPowerSleepResumeProvider,
+  createScreenLockProvider,
+} from "./systemEvents/electronProviders";
+import { SystemEventEngine } from "./systemEvents/engine";
 import {
   checkForUpdatesManual,
   disposeAutoUpdater,
   initAutoUpdater,
 } from "./updater";
+import {
+  getWindowsConnectorStatus,
+  getWindowsConnectorTelemetry,
+  reconcileWindowsNotifications,
+  reconnectWindowsConnector,
+  requestWindowsNotificationAccess,
+  sendWindowsMediaControl,
+  startWindowsConnector,
+  stopWindowsConnector,
+} from "./windowsConnector";
 import type {
   AuraTheme,
+  ConnectivitySnapshot,
   InitialConfigPayload,
+  MediaControlPayload,
+  NotificationCenterAction,
+  NotificationHistorySnapshot,
   PrivacySyncPayload,
 } from "../src/types/aura";
 
@@ -56,13 +84,64 @@ let currentPrivacyConfig: PrivacySyncPayload = structuredClone(
 );
 
 let currentBridgeToken: string | undefined;
+let launchAtStartup = false;
+let onboardingCompleted = false;
+let isScreenLocked = false;
+let lastSystemEventAt: string | null = null;
+const systemEventEngine = new SystemEventEngine();
+
+function buildConnectivitySnapshot(): ConnectivitySnapshot {
+  const connector = getWindowsConnectorStatus();
+  const telemetry = getWindowsConnectorTelemetry();
+  const bridge = getBridgeStatus();
+  const candidates = [
+    telemetry.lastEventAt,
+    bridge.lastEventAt,
+    lastSystemEventAt,
+  ].filter((x): x is string => Boolean(x));
+  candidates.sort();
+
+  return {
+    connector,
+    connectorProcessRunning: telemetry.processRunning,
+    bridge,
+    media: telemetry.media,
+    providers: systemEventEngine.getAvailabilities(),
+    detectedApps: sharedWindowsAppIdentityResolver.getDetectedApps(),
+    lastSuccessfulEventAt:
+      candidates.length > 0 ? candidates[candidates.length - 1] : null,
+  };
+}
+let memoryNotificationHistory: NotificationHistorySnapshot = {
+  notifications: [],
+  mutedUntilByApp: {},
+};
 
 function persistCurrentConfig(): void {
   scheduleConfigSave({
+    configVersion: CURRENT_CONFIG_VERSION,
     theme: currentThemeConfig,
     privacy: currentPrivacyConfig,
+    launchAtStartup,
+    onboardingCompleted,
     ...(currentBridgeToken ? { bridgeToken: currentBridgeToken } : {}),
   });
+}
+
+function setLaunchAtStartup(enabled: boolean): void {
+  launchAtStartup = enabled;
+  if (app.isPackaged && process.platform === "win32") {
+    try {
+      app.setLoginItemSettings({
+        openAtLogin: enabled,
+        path: app.getPath("exe"),
+      });
+    } catch {
+      // Ignore login item errors in restricted environments
+    }
+  }
+  updateTrayMenu();
+  persistCurrentConfig();
 }
 
 function broadcastToOtherWindows(
@@ -104,6 +183,35 @@ function applyIgnoreMouseEvents(ignore: boolean): void {
   } else {
     islandWindow.setIgnoreMouseEvents(false);
   }
+}
+
+function isTrustedRendererUrl(rawUrl: string): boolean {
+  const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devServerUrl) {
+    return rawUrl.startsWith(devServerUrl);
+  }
+  return rawUrl.startsWith("file://") && rawUrl.includes("index.html");
+}
+
+function assertTrustedIpcSender(
+  event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent,
+): boolean {
+  const senderId = event.sender.id;
+  const knownWindow =
+    (islandWindow && !islandWindow.isDestroyed() && islandWindow.webContents.id === senderId) ||
+    (studioWindow && !studioWindow.isDestroyed() && studioWindow.webContents.id === senderId);
+  if (!knownWindow) return false;
+  const frameUrl = event.senderFrame?.url ?? "";
+  return isTrustedRendererUrl(frameUrl);
+}
+
+function hardenWebContents(win: BrowserWindow): void {
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (event, targetUrl) => {
+    if (!isTrustedRendererUrl(targetUrl)) {
+      event.preventDefault();
+    }
+  });
 }
 
 function loadRendererRoute(win: BrowserWindow, hashRoute?: string): void {
@@ -153,9 +261,13 @@ function openAuraStudioWindow(): void {
       backgroundThrottling: true,
       v8CacheOptions: "none",
       devTools: !app.isPackaged,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
     },
   });
 
+  hardenWebContents(win);
   studioWindow = win;
 
   win.once("ready-to-show", () => {
@@ -180,10 +292,32 @@ function openAuraStudioWindow(): void {
   loadRendererRoute(win, "/studio");
 }
 
+function openNotificationCenterWindow(): void {
+  const alreadyOpen = Boolean(studioWindow && !studioWindow.isDestroyed());
+  openAuraStudioWindow();
+  if (studioWindow && !studioWindow.isDestroyed()) {
+    if (alreadyOpen) {
+      studioWindow.webContents.send("aura:open-notification-center");
+    } else {
+      studioWindow.webContents.once("did-finish-load", () => {
+        if (studioWindow && !studioWindow.isDestroyed()) {
+          studioWindow.webContents.send("aura:open-notification-center");
+        }
+      });
+    }
+  }
+}
+
 function updateTrayMenu(): void {
   if (!tray) return;
 
   const contextMenu = Menu.buildFromTemplate([
+    {
+      label: "Pusat Notifikasi",
+      click: () => {
+        openNotificationCenterWindow();
+      },
+    },
     {
       label: "Buka Aura Studio",
       click: () => {
@@ -204,6 +338,14 @@ function updateTrayMenu(): void {
       checked: presentationMode,
       click: (menuItem) => {
         setPresentationMode(menuItem.checked);
+      },
+    },
+    {
+      label: "Jalankan saat Windows Mulai",
+      type: "checkbox",
+      checked: launchAtStartup,
+      click: (menuItem) => {
+        setLaunchAtStartup(menuItem.checked);
       },
     },
     {
@@ -288,9 +430,13 @@ function createIslandWindow(): BrowserWindow {
       backgroundThrottling: true,
       v8CacheOptions: "none",
       devTools: !app.isPackaged,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
     },
   });
 
+  hardenWebContents(win);
   positionIslandTopCenter(win);
   win.setAlwaysOnTop(true, "screen-saver");
   win.setIgnoreMouseEvents(true, { forward: true });
@@ -353,9 +499,12 @@ if (!hasSingleInstanceLock) {
     currentThemeConfig = loaded.theme;
     currentPrivacyConfig = loaded.privacy;
     currentBridgeToken = loaded.bridgeToken;
+    launchAtStartup = Boolean(loaded.launchAtStartup);
+    onboardingCompleted = Boolean(loaded.onboardingCompleted);
     presentationMode = loaded.privacy.mode === "presentation";
 
-    ipcMain.on("aura:ignore-mouse", (_event, ignore: boolean) => {
+    ipcMain.on("aura:ignore-mouse", (event, ignore: boolean) => {
+      if (!assertTrustedIpcSender(event)) return;
       if (presentationMode) {
         applyIgnoreMouseEvents(true);
         return;
@@ -363,21 +512,31 @@ if (!hasSingleInstanceLock) {
       applyIgnoreMouseEvents(Boolean(ignore));
     });
 
-    ipcMain.on("aura:set-presentation-mode", (_event, enabled: boolean) => {
+    ipcMain.on("aura:set-presentation-mode", (event, enabled: boolean) => {
+      if (!assertTrustedIpcSender(event)) return;
       setPresentationMode(Boolean(enabled));
     });
 
     ipcMain.handle(
       "aura:get-initial-config",
-      (): InitialConfigPayload => ({
-        theme: currentThemeConfig,
-        privacy: currentPrivacyConfig,
-      }),
+      (event): InitialConfigPayload => {
+        if (!assertTrustedIpcSender(event)) {
+          return {
+            theme: currentThemeConfig,
+            privacy: currentPrivacyConfig,
+          };
+        }
+        return {
+          theme: currentThemeConfig,
+          privacy: currentPrivacyConfig,
+        };
+      },
     );
 
     ipcMain.handle(
       "aura:sync-theme",
       (event, themePayload: AuraTheme): void => {
+        if (!assertTrustedIpcSender(event)) return;
         if (!themePayload || typeof themePayload !== "object") return;
         currentThemeConfig = themePayload;
         persistCurrentConfig();
@@ -392,6 +551,7 @@ if (!hasSingleInstanceLock) {
     ipcMain.handle(
       "aura:sync-privacy",
       (event, privacyPayload: PrivacySyncPayload): void => {
+        if (!assertTrustedIpcSender(event)) return;
         if (!privacyPayload || typeof privacyPayload !== "object") return;
         currentPrivacyConfig = privacyPayload;
         persistCurrentConfig();
@@ -440,12 +600,175 @@ if (!hasSingleInstanceLock) {
       broadcastToOtherWindows(event.sender.id, "aura:preview-style", payload);
     });
 
+    ipcMain.handle("aura:get-connector-status", () =>
+      getWindowsConnectorStatus(),
+    );
+    ipcMain.handle("aura:request-win-access", () =>
+      requestWindowsNotificationAccess(),
+    );
+    ipcMain.handle("aura:reconcile-win-notifications", () =>
+      reconcileWindowsNotifications(),
+    );
+
+    ipcMain.on("aura:open-notification-center", () => {
+      openNotificationCenterWindow();
+    });
+
+    ipcMain.handle("aura:get-notification-history", () => {
+      return memoryNotificationHistory;
+    });
+
+    ipcMain.on(
+      "aura:sync-notification-history",
+      (event, snapshot: NotificationHistorySnapshot) => {
+        if (!snapshot || !Array.isArray(snapshot.notifications)) return;
+        memoryNotificationHistory = {
+          notifications: snapshot.notifications.slice(0, 50),
+          mutedUntilByApp: snapshot.mutedUntilByApp ?? {},
+        };
+        broadcastToOtherWindows(
+          event.sender.id,
+          "aura:notification-history-synced",
+          memoryNotificationHistory,
+        );
+      },
+    );
+
+    ipcMain.on(
+      "aura:notification-center-action",
+      (_event, action: NotificationCenterAction) => {
+        if (islandWindow && !islandWindow.isDestroyed()) {
+          islandWindow.webContents.send(
+            "aura:notification-center-action",
+            action,
+          );
+        }
+      },
+    );
+
+    ipcMain.on("aura:media-control", (_event, payload: MediaControlPayload) => {
+      sendWindowsMediaControl(payload);
+    });
+
+    ipcMain.handle("aura:get-connectivity-snapshot", () =>
+      buildConnectivitySnapshot(),
+    );
+
+    ipcMain.handle(
+      "aura:connector-control",
+      (_event, action: "connect" | "disconnect" | "reconnect") => {
+        if (action === "disconnect") {
+          stopWindowsConnector();
+        } else if (action === "reconnect") {
+          reconnectWindowsConnector();
+        } else if (action === "connect") {
+          reconnectWindowsConnector();
+        }
+        const snap = buildConnectivitySnapshot();
+        broadcastToOtherWindows(null, "aura:connectivity-updated", snap);
+        return snap;
+      },
+    );
+
+    ipcMain.handle(
+      "aura:bridge-control",
+      (_event, action: "connect" | "disconnect") => {
+        if (action === "disconnect") {
+          stopAuraConnect();
+        } else {
+          startAuraConnect(
+            () => islandWindow,
+            () => currentBridgeToken,
+            getPrivacyContext,
+          );
+        }
+        const snap = buildConnectivitySnapshot();
+        broadcastToOtherWindows(null, "aura:connectivity-updated", snap);
+        return snap;
+      },
+    );
+
+    const getPrivacyContext = () => ({
+      privacy: currentPrivacyConfig,
+      isScreenLocked,
+      windowsFocusState: getWindowsConnectorStatus().focusState,
+    });
+
     islandWindow = createIslandWindow();
     createTray();
+
+    if (app.isPackaged && !onboardingCompleted) {
+      onboardingCompleted = true;
+      persistCurrentConfig();
+      setTimeout(() => {
+        openAuraStudioWindow();
+      }, 900);
+    }
     startAuraConnect(
       () => islandWindow,
       () => currentBridgeToken,
+      getPrivacyContext,
     );
+    systemEventEngine.register(
+      createBatteryProvider((onAc) => {
+        if (isScreenLocked || presentationMode) return;
+        if (islandWindow && !islandWindow.isDestroyed()) {
+          islandWindow.webContents.send("aura:power-state", { onAc });
+        }
+      }),
+    );
+    systemEventEngine.register(createPowerSleepResumeProvider());
+    systemEventEngine.register(
+      createScreenLockProvider((locked) => {
+        isScreenLocked = locked;
+        if (locked) {
+          if (islandWindow && !islandWindow.isDestroyed()) {
+            applyIgnoreMouseEvents(true);
+            islandWindow.hide();
+            islandWindow.webContents.send("aura:presentation-mode", true);
+          }
+        } else {
+          if (islandWindow && !islandWindow.isDestroyed() && !presentationMode) {
+            positionIslandTopCenter(islandWindow);
+            islandWindow.showInactive();
+            islandWindow.setAlwaysOnTop(true, "screen-saver");
+            applyIgnoreMouseEvents(true);
+            islandWindow.webContents.send("aura:presentation-mode", false);
+          }
+          void reconcileWindowsNotifications();
+        }
+      }),
+    );
+    systemEventEngine.register(createDisplayProvider());
+    systemEventEngine.register(createDownloadsProvider());
+    systemEventEngine.start((evt) => {
+      lastSystemEventAt = new Date().toISOString();
+      if (isScreenLocked || presentationMode) return;
+      if (islandWindow && !islandWindow.isDestroyed()) {
+        islandWindow.webContents.send("aura:system-state", evt);
+      }
+    });
+
+    startWindowsConnector({
+      getIslandWindow: () => islandWindow,
+      getPrivacyContext,
+      onStatusChange: (status) => {
+        broadcastToOtherWindows(null, "aura:connector-status", status);
+      },
+      onNotificationRemoved: (id) => {
+        if (islandWindow && !islandWindow.isDestroyed()) {
+          islandWindow.webContents.send("aura:notification-removed", { id });
+        }
+      },
+      onSystemEvent: (evt) => {
+        systemEventEngine.emitExternalEvent(evt);
+      },
+      onProvidersAvailability: (items) => {
+        for (const item of items) {
+          systemEventEngine.updateExternalAvailability(item);
+        }
+      },
+    });
     initAutoUpdater(() => islandWindow);
 
     screen.on("display-metrics-changed", () => {
@@ -458,6 +781,8 @@ if (!hasSingleInstanceLock) {
   let isFlushingBeforeQuit = false;
   app.on("will-quit", (event) => {
     disposeAutoUpdater();
+    systemEventEngine.stop();
+    stopWindowsConnector();
     stopAuraConnect();
     if (!isFlushingBeforeQuit) {
       event.preventDefault();

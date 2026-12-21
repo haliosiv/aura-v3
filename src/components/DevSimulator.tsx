@@ -28,10 +28,17 @@ import {
 } from "../store/useThemeStore";
 
 const PRESET_LIST = Object.values(AURA_PRESETS);
-const MESSAGE_APPS: MessageSourceApp[] = ["WhatsApp", "Gmail", "Telegram", "Discord"];
+const MESSAGE_APPS: MessageSourceApp[] = [
+  "WhatsApp",
+  "Gmail",
+  "Telegram",
+  "Discord",
+  "Slack",
+];
 const PRIVACY_MODES: PrivacyShieldMode[] = [
   "full",
   "sender",
+  "app",
   "private",
   "presentation",
 ];

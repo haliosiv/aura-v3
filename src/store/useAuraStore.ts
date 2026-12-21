@@ -1,8 +1,24 @@
 import { create } from "zustand";
-import type {
-  IncomingMediaPayload,
-  IncomingSystemStatePayload,
+import {
+  sendMediaControl,
+  type IncomingMediaPayload,
+  type IncomingSystemStatePayload,
 } from "../lib/aura";
+import {
+  insertBoundedNotification,
+  NotificationDeduplicator,
+  resolveAppVisualIdentity,
+  validateAndNormalizeNotification,
+} from "../lib/notifications";
+import {
+  DEFAULT_ROUTING_POLICY,
+  resolveNotificationRoute,
+  type RoutingPolicy,
+} from "../lib/notificationRouter";
+import type {
+  IncomingNotificationInput,
+  UniversalNotification,
+} from "../types/aura";
 import { usePrivacyStore } from "./usePrivacyStore";
 import { triggerGlowBurst } from "./useThemeStore";
 
@@ -13,51 +29,23 @@ export type AuraDisplayMode =
   | "system"
   | "stack";
 
-export type MessageSourceApp = "WhatsApp" | "Gmail" | "Telegram" | "Discord";
+export type MessageSourceApp = string;
 
 export type MessagePreviewLevel = 1 | 2 | 3;
 
-export type SystemStateKind = "charging" | "download" | "ai" | "success";
+export type SystemStateKind =
+  | "charging"
+  | "download"
+  | "ai"
+  | "success"
+  | "audio"
+  | "bluetooth"
+  | "network"
+  | "usb"
+  | "display"
+  | "power";
 
-export interface AppAccentPalette {
-  color: string;
-  secondary: string;
-  badgeBg: string;
-}
-
-export const MESSAGE_APP_ACCENTS: Record<MessageSourceApp, AppAccentPalette> = {
-  WhatsApp: {
-    color: "#25D366",
-    secondary: "#10B981",
-    badgeBg: "rgba(37, 211, 102, 0.16)",
-  },
-  Gmail: {
-    color: "#EA4335",
-    secondary: "#F59E0B",
-    badgeBg: "rgba(234, 67, 53, 0.16)",
-  },
-  Telegram: {
-    color: "#38BDF8",
-    secondary: "#0EA5E9",
-    badgeBg: "rgba(56, 189, 248, 0.16)",
-  },
-  Discord: {
-    color: "#5865F2",
-    secondary: "#818CF8",
-    badgeBg: "rgba(88, 101, 242, 0.18)",
-  },
-};
-
-export interface AuraMessageItem {
-  id: string;
-  app: MessageSourceApp;
-  sender: string;
-  subject: string;
-  preview: string;
-  body: string;
-  timestamp: string;
-  isStylePreview?: boolean;
-}
+export type AuraMessageItem = UniversalNotification;
 
 export interface MediaTrack {
   id: string;
@@ -73,6 +61,15 @@ export interface MediaState extends MediaTrack {
   isPlaying: boolean;
   elapsedSec: number;
   expanded: boolean;
+  isNativeSession?: boolean;
+  connected?: boolean;
+  sourceApp?: string;
+  artworkUrl?: string;
+  sessionsCount?: number;
+  canPlayPause?: boolean;
+  canNext?: boolean;
+  canPrevious?: boolean;
+  canSeek?: boolean;
 }
 
 export interface SystemState {
@@ -80,6 +77,8 @@ export interface SystemState {
   title: string;
   subtitle: string;
   percent: number;
+  indeterminate?: boolean;
+  muted?: boolean;
 }
 
 export const SAMPLE_TRACKS: MediaTrack[] = [
@@ -109,52 +108,13 @@ export const SAMPLE_TRACKS: MediaTrack[] = [
   },
 ];
 
-export const SAMPLE_MESSAGES: Record<
-  MessageSourceApp,
-  Omit<AuraMessageItem, "id">
-> = {
-  WhatsApp: {
-    app: "WhatsApp",
-    sender: "Raka Pratama",
-    subject: "Tim Desain Aura",
-    preview: "Mockup Luminous Edge Glass sudah siap di Figma untuk review.",
-    body: "Mockup Luminous Edge Glass sudah siap di Figma untuk review. Cek layer glow bawah dan radius 24px sebelum kita merge ke build malam ini.",
-    timestamp: "Baru saja",
-  },
-  Gmail: {
-    app: "Gmail",
-    sender: "Vercel Deployments",
-    subject: "Production Build Succeeded — aura-web-v3",
-    preview: "Deployment selesai dalam 42 detik tanpa warning pada edge route.",
-    body: "Deployment selesai dalam 42 detik tanpa warning pada edge route. Preview URL dan laporan performa Lighthouse tersedia di dashboard.",
-    timestamp: "2m lalu",
-  },
-  Telegram: {
-    app: "Telegram",
-    sender: "Nadia Putri",
-    subject: "Private Chat",
-    preview: "File aset ikon SVG dan shader preset sudah ku-upload ke drive.",
-    body: "File aset ikon SVG dan shader preset sudah ku-upload ke drive. Kabari kalau ukuran tray 32px perlu penyesuaian kontras.",
-    timestamp: "5m lalu",
-  },
-  Discord: {
-    app: "Discord",
-    sender: "kev#0420",
-    subject: "#aura-dev-lounge",
-    preview: "Electron transparent click-through jalan mulus 120Hz di Win11!",
-    body: "Electron transparent click-through jalan mulus 120Hz di Win11! Tinggal tambahin animasi spring morphing di shell Island.",
-    timestamp: "8m lalu",
-  },
-};
+export const MAX_NOTIFICATION_HISTORY = 25;
 
-const INITIAL_NOTIFICATIONS: AuraMessageItem[] = [
-  { id: "n-1", ...SAMPLE_MESSAGES.WhatsApp },
-  { id: "n-2", ...SAMPLE_MESSAGES.Gmail },
-  { id: "n-3", ...SAMPLE_MESSAGES.Telegram },
-  { id: "n-4", ...SAMPLE_MESSAGES.Discord },
-];
-
-const BURST_GROUP_WINDOW_MS = 4500;
+const notificationDeduplicator = new NotificationDeduplicator({
+  idTtlMs: 60_000,
+  fingerprintTtlMs: 5_000,
+  maxEntries: 100,
+});
 
 let autoDismissTimer: number | undefined;
 let notificationCounter = 10;
@@ -166,17 +126,23 @@ function clearManagedTimer(): void {
   }
 }
 
+export function getAppAccent(appName: string) {
+  return resolveAppVisualIdentity(appName);
+}
+
 interface AuraStoreState {
   activeMode: AuraDisplayMode;
   liquidPulseId: number;
   returnModeAfterDismiss: "media" | null;
   lastMessageAt: number;
+  lastTransitionAt: number;
+  routingPolicy: RoutingPolicy;
   presentationMode: boolean;
   studioNotice: boolean;
 
   activeMessage: AuraMessageItem | null;
   messageLevel: MessagePreviewLevel;
-  mutedUntilByApp: Partial<Record<MessageSourceApp, number>>;
+  mutedUntilByApp: Record<string, number>;
 
   notifications: AuraMessageItem[];
   stackExpanded: boolean;
@@ -190,17 +156,22 @@ interface AuraStoreState {
   setPresentationMode: (enabled: boolean) => void;
   setStudioNotice: (visible: boolean) => void;
   setActiveMode: (mode: AuraDisplayMode) => void;
+  setRoutingPolicy: (patch: Partial<RoutingPolicy>) => void;
   returnToIdle: () => void;
 
   routeIncomingNotification: (
-    item: Omit<AuraMessageItem, "id">,
+    rawInput: IncomingNotificationInput | UniversalNotification,
+    level?: MessagePreviewLevel,
+  ) => boolean;
+  pushMessage: (
+    app: string,
     level?: MessagePreviewLevel,
   ) => void;
-  pushMessage: (app: MessageSourceApp, level?: MessagePreviewLevel) => void;
   previewStyleNotification: (presetName: string, animationLabel: string) => void;
   setMessageLevel: (level: MessagePreviewLevel) => void;
   advanceMessageLevel: () => void;
-  muteMessageApp: (app: MessageSourceApp) => void;
+  muteMessageApp: (app: string) => void;
+  unmuteMessageApp: (app: string) => void;
   openConversation: () => void;
   dismissMessage: () => void;
 
@@ -218,15 +189,25 @@ interface AuraStoreState {
     percent?: number,
     customTitle?: string,
     customSubtitle?: string,
+    options?: {
+      indeterminate?: boolean;
+      muted?: boolean;
+      autoDismissMs?: number;
+    },
   ) => void;
   receiveBridgeSystemState: (payload: IncomingSystemStatePayload) => void;
-  updateBatteryStatus: (percent: number, chargingChanged?: boolean, isCharging?: boolean) => void;
+  updateBatteryStatus: (
+    percent: number,
+    chargingChanged?: boolean,
+    isCharging?: boolean,
+  ) => void;
   setDownloadProgress: (percent: number) => void;
 
   showStack: (expanded?: boolean) => void;
   toggleStackExpanded: () => void;
-  pushStackNotification: (app?: MessageSourceApp) => void;
+  pushStackNotification: (app?: string) => void;
   dismissStackItem: (id: string) => void;
+  removeNotificationById: (id: string) => void;
   clearStack: () => void;
   setStackHoverPaused: (paused: boolean) => void;
 
@@ -257,14 +238,16 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
   liquidPulseId: 0,
   returnModeAfterDismiss: null,
   lastMessageAt: 0,
+  lastTransitionAt: 0,
+  routingPolicy: DEFAULT_ROUTING_POLICY,
   presentationMode: false,
   studioNotice: false,
 
-  activeMessage: { id: "msg-init", ...SAMPLE_MESSAGES.WhatsApp },
+  activeMessage: null,
   messageLevel: 1,
   mutedUntilByApp: {},
 
-  notifications: INITIAL_NOTIFICATIONS,
+  notifications: [],
   stackExpanded: false,
   stackHoverPaused: false,
   autoDismissPendingMs: null,
@@ -300,6 +283,22 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
     });
   },
 
+  setRoutingPolicy: (patch) =>
+    set((state) => ({
+      routingPolicy: {
+        ...state.routingPolicy,
+        ...patch,
+        autoDismissByCategory: {
+          ...state.routingPolicy.autoDismissByCategory,
+          ...patch.autoDismissByCategory,
+        },
+        priorityMultiplier: {
+          ...state.routingPolicy.priorityMultiplier,
+          ...patch.priorityMultiplier,
+        },
+      },
+    })),
+
   returnToIdle: () => {
     clearManagedTimer();
     const restoreMode = get().returnModeAfterDismiss;
@@ -312,94 +311,194 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
     });
   },
 
-  routeIncomingNotification: (rawItem, level = 1) => {
-    const privacy = usePrivacyStore.getState();
-    if (privacy.isAppExcluded(rawItem.app)) {
-      return;
-    }
-    if (privacy.mode === "presentation" || get().presentationMode) {
-      return;
+  routeIncomingNotification: (rawInput, level = 1) => {
+    const validated = validateAndNormalizeNotification(rawInput, {
+      defaultSource: "internal",
+    });
+    if (!validated.ok) {
+      return false;
     }
 
-    const mutedUntil = get().mutedUntilByApp[rawItem.app];
+    const notification = validated.notification;
+    const privacy = usePrivacyStore.getState();
+
+    if (
+      privacy.isAppExcluded(notification.app) ||
+      (notification.aumid && privacy.isAppExcluded(notification.aumid))
+    ) {
+      return false;
+    }
+    if (privacy.mode === "presentation" || get().presentationMode) {
+      return false;
+    }
+
+    const mutedUntil = get().mutedUntilByApp[notification.app.toLowerCase()];
     if (mutedUntil && mutedUntil > Date.now()) {
-      return;
+      return false;
+    }
+
+    if (notificationDeduplicator.isDuplicate(notification)) {
+      return false;
     }
 
     const now = Date.now();
     const state = get();
+    const decision = resolveNotificationRoute(
+      notification,
+      {
+        activeMode: state.activeMode,
+        mediaExpanded: state.media.expanded,
+        activeMessage: state.activeMessage,
+        notifications: state.notifications,
+        lastMessageAt: state.lastMessageAt,
+        lastTransitionAt: state.lastTransitionAt,
+        returnModeAfterDismiss: state.returnModeAfterDismiss,
+      },
+      {
+        level,
+        now,
+        policy: state.routingPolicy,
+      },
+    );
 
-    notificationCounter += 1;
-    const item: AuraMessageItem = {
-      id: `msg-${notificationCounter}`,
-      ...rawItem,
-    };
+    if (decision.deferredToQueue) {
+      set({
+        notifications: decision.nextNotifications,
+        returnModeAfterDismiss: decision.returnModeAfterDismiss,
+      });
+      return true;
+    }
 
-    // Priority Router rule 1: Compact Live Media interrupted temporarily by incoming message
-    const interruptedCompactMedia =
-      state.activeMode === "media" && !state.media.expanded;
-    const nextReturnMode = interruptedCompactMedia
-      ? "media"
-      : state.returnModeAfterDismiss;
+    if (decision.targetArchetype === "system" && notification.progress) {
+      const maxVal =
+        notification.progress.max && notification.progress.max > 0
+          ? notification.progress.max
+          : 100;
+      const pct = Math.max(
+        0,
+        Math.min(100, Math.round((notification.progress.value / maxVal) * 100)),
+      );
+      set((prev) => ({
+        activeMode: "system",
+        liquidPulseId: decision.shouldPulseAnimation
+          ? prev.liquidPulseId + 1
+          : prev.liquidPulseId,
+        lastMessageAt: now,
+        lastTransitionAt: decision.shouldPulseAnimation
+          ? now
+          : prev.lastTransitionAt,
+        returnModeAfterDismiss: decision.returnModeAfterDismiss,
+        notifications: decision.nextNotifications,
+        systemState: {
+          kind: "download",
+          title: notification.title,
+          subtitle:
+            notification.progress?.status ??
+            (notification.body || notification.app),
+          percent: pct,
+        },
+      }));
+      if (decision.shouldTriggerGlowBurst) {
+        triggerGlowBurst();
+      }
+      if (decision.autoDismissMs !== null) {
+        get().scheduleAutoDismiss(decision.autoDismissMs);
+      }
+      return true;
+    }
 
-    // Priority Router rule 2: Rapid consecutive messages burst-grouped into Aura Stack
-    const isBurstWindow =
-      now - state.lastMessageAt <= BURST_GROUP_WINDOW_MS &&
-      (state.activeMode === "message" || state.activeMode === "stack");
-
-    if (isBurstWindow) {
+    if (decision.targetArchetype === "stack") {
       set((prev) => ({
         activeMode: "stack",
-        liquidPulseId: prev.liquidPulseId + 1,
-        activeMessage: item,
+        liquidPulseId: decision.shouldPulseAnimation
+          ? prev.liquidPulseId + 1
+          : prev.liquidPulseId,
+        activeMessage: notification,
         lastMessageAt: now,
-        returnModeAfterDismiss: nextReturnMode,
+        lastTransitionAt: decision.shouldPulseAnimation
+          ? now
+          : prev.lastTransitionAt,
+        returnModeAfterDismiss: decision.returnModeAfterDismiss,
         stackExpanded: false,
-        notifications: [item, ...prev.notifications].slice(0, 12),
+        notifications: decision.nextNotifications,
       }));
-      triggerGlowBurst();
-      if (!get().stackHoverPaused) {
-        get().scheduleAutoDismiss(8500);
+      if (decision.shouldTriggerGlowBurst) {
+        triggerGlowBurst();
       }
-      return;
+      if (!get().stackHoverPaused && decision.autoDismissMs !== null) {
+        get().scheduleAutoDismiss(decision.autoDismissMs);
+      }
+      return true;
     }
 
     set((prev) => ({
       activeMode: "message",
-      liquidPulseId: prev.liquidPulseId + 1,
-      activeMessage: item,
+      liquidPulseId: decision.shouldPulseAnimation
+        ? prev.liquidPulseId + 1
+        : prev.liquidPulseId,
+      activeMessage: notification,
       messageLevel: level,
       lastMessageAt: now,
-      returnModeAfterDismiss: nextReturnMode,
-      notifications: [item, ...prev.notifications].slice(0, 12),
+      lastTransitionAt: decision.shouldPulseAnimation
+        ? now
+        : prev.lastTransitionAt,
+      returnModeAfterDismiss: decision.returnModeAfterDismiss,
+      notifications: decision.nextNotifications,
     }));
 
-    triggerGlowBurst();
+    if (decision.shouldTriggerGlowBurst) {
+      triggerGlowBurst();
+    }
 
-    if (level < 3) {
-      get().scheduleAutoDismiss(9000);
+    if (decision.autoDismissMs !== null) {
+      get().scheduleAutoDismiss(decision.autoDismissMs);
     } else {
       clearManagedTimer();
       set({ autoDismissPendingMs: null });
     }
+    return true;
   },
 
   pushMessage: (app, level = 1) => {
-    get().routeIncomingNotification(SAMPLE_MESSAGES[app], level);
+    if (!import.meta.env.DEV) return;
+    notificationCounter += 1;
+    get().routeIncomingNotification(
+      {
+        id: `sim-${Date.now()}-${notificationCounter}`,
+        app,
+        sender: app,
+        title: `Simulasi Dev: ${app}`,
+        body: `Notifikasi simulasi development untuk ${app}.`,
+        source: "dev-simulator",
+      },
+      level,
+    );
   },
 
   previewStyleNotification: (presetName, animationLabel) => {
     if (get().presentationMode) return;
     clearManagedTimer();
     notificationCounter += 1;
-    const item: AuraMessageItem = {
-      id: `style-preview-${notificationCounter}`,
-      app: "Telegram",
-      sender: presetName,
-      subject: "Aura Studio • Live Preview",
-      preview: `Mode animasi ${animationLabel} aktif — transisi liquid Dynamic Island dari tepi atas.`,
-      body: `Mode animasi ${animationLabel} aktif pada preset ${presetName}. Perubahan warna, blur, dan glow langsung tersinkronisasi.`,
-      timestamp: "Live",
+    const previewRes = validateAndNormalizeNotification(
+      {
+        id: `style-preview-${notificationCounter}`,
+        app: "Aura Studio",
+        sender: presetName,
+        title: "Aura Studio • Live Preview",
+        subject: "Aura Studio • Live Preview",
+        preview: `Mode animasi ${animationLabel} aktif — transisi liquid Dynamic Island dari tepi atas.`,
+        body: `Mode animasi ${animationLabel} aktif pada preset ${presetName}. Perubahan warna, blur, dan glow langsung tersinkronisasi.`,
+        timestamp: "Live",
+        category: "system",
+        source: "internal",
+      },
+      { defaultSource: "internal" },
+    );
+
+    if (!previewRes.ok) return;
+
+    const item: UniversalNotification = {
+      ...previewRes.notification,
       isStylePreview: true,
     };
 
@@ -433,14 +532,18 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
 
   muteMessageApp: (app) => {
     const oneHourMs = 60 * 60 * 1000;
+    const key = app.trim().toLowerCase();
     clearManagedTimer();
     set((state) => ({
       mutedUntilByApp: {
         ...state.mutedUntilByApp,
-        [app]: Date.now() + oneHourMs,
+        [key]: Date.now() + oneHourMs,
       },
-      notifications: state.notifications.filter((n) => n.app !== app),
+      notifications: state.notifications.filter(
+        (n) => n.app.toLowerCase() !== key,
+      ),
       activeMode: "system",
+      returnModeAfterDismiss: null,
       systemState: {
         kind: "success",
         title: `${app} Disenyapkan`,
@@ -453,11 +556,21 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
     get().scheduleAutoDismiss(2600);
   },
 
+  unmuteMessageApp: (app) => {
+    const key = app.trim().toLowerCase();
+    set((state) => {
+      const next = { ...state.mutedUntilByApp };
+      delete next[key];
+      return { mutedUntilByApp: next };
+    });
+  },
+
   openConversation: () => {
     const msg = get().activeMessage;
     clearManagedTimer();
     set({
       activeMode: "system",
+      returnModeAfterDismiss: null,
       systemState: {
         kind: "success",
         title: msg ? `Membuka ${msg.app}` : "Membuka Percakapan",
@@ -491,15 +604,34 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
     const privacy = usePrivacyStore.getState();
     if (privacy.mode === "presentation" || get().presentationMode) return;
 
+    if (payload.connected === false) {
+      set((state) => ({
+        activeMode:
+          state.activeMode === "media" && state.media.isNativeSession
+            ? "idle"
+            : state.activeMode,
+        media: {
+          ...state.media,
+          connected: false,
+          isPlaying: false,
+          sessionsCount: payload.sessionsCount ?? 0,
+        },
+      }));
+      return;
+    }
+
     clearManagedTimer();
     set((state) => {
       const durationSec = payload.durationSec ?? state.media.durationSec;
       const elapsedSec =
-        typeof payload.progress === "number"
-          ? Math.round(
-              (Math.max(0, Math.min(100, payload.progress)) / 100) * durationSec,
-            )
-          : state.media.elapsedSec;
+        typeof payload.elapsedSec === "number"
+          ? Math.max(0, payload.elapsedSec)
+          : typeof payload.progress === "number"
+            ? Math.round(
+                (Math.max(0, Math.min(100, payload.progress)) / 100) *
+                  durationSec,
+              )
+            : state.media.elapsedSec;
 
       return {
         activeMode: "media",
@@ -513,19 +645,36 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
           elapsedSec,
           dominantColor: payload.dominantColor ?? state.media.dominantColor,
           secondaryColor: payload.secondaryColor ?? state.media.secondaryColor,
+          isNativeSession: payload.isNativeSession ?? state.media.isNativeSession,
+          connected: payload.connected ?? true,
+          sourceApp: payload.sourceApp ?? state.media.sourceApp,
+          artworkUrl: payload.artworkUrl,
+          sessionsCount: payload.sessionsCount ?? state.media.sessionsCount,
+          canPlayPause: payload.canPlayPause ?? state.media.canPlayPause,
+          canNext: payload.canNext ?? state.media.canNext,
+          canPrevious: payload.canPrevious ?? state.media.canPrevious,
+          canSeek: payload.canSeek ?? state.media.canSeek,
         },
         autoDismissPendingMs: null,
       };
     });
   },
 
-  toggleMediaPlay: () =>
+  toggleMediaPlay: () => {
+    const current = get().media;
+    if (current.isNativeSession) {
+      if (current.canPlayPause === false) return;
+      sendMediaControl({ command: "play_pause" });
+      return;
+    }
+    if (!import.meta.env.DEV) return;
     set((state) => ({
       media: {
         ...state.media,
         isPlaying: !state.media.isPlaying,
       },
-    })),
+    }));
+  },
 
   toggleMediaExpanded: () =>
     set((state) => ({
@@ -536,6 +685,14 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
     })),
 
   nextTrack: () => {
+    const current = get().media;
+    if (current.isNativeSession) {
+      if (current.canNext === false) return;
+      sendMediaControl({ command: "next" });
+      triggerGlowBurst();
+      return;
+    }
+    if (!import.meta.env.DEV) return;
     set((state) => ({
       media: buildTrackMediaState(
         state.media.trackIndex + 1,
@@ -547,6 +704,14 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
   },
 
   prevTrack: () => {
+    const current = get().media;
+    if (current.isNativeSession) {
+      if (current.canPrevious === false) return;
+      sendMediaControl({ command: "previous" });
+      triggerGlowBurst();
+      return;
+    }
+    if (!import.meta.env.DEV) return;
     set((state) => ({
       media: buildTrackMediaState(
         state.media.trackIndex - 1,
@@ -566,7 +731,22 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
       ) {
         return state;
       }
+      if (!state.media.isNativeSession && !import.meta.env.DEV) {
+        return state;
+      }
       const nextElapsed = state.media.elapsedSec + 1;
+      if (state.media.isNativeSession) {
+        const clamped =
+          state.media.durationSec > 0
+            ? Math.min(state.media.durationSec, nextElapsed)
+            : nextElapsed;
+        return {
+          media: {
+            ...state.media,
+            elapsedSec: clamped,
+          },
+        };
+      }
       if (nextElapsed >= state.media.durationSec) {
         return {
           media: buildTrackMediaState(
@@ -584,18 +764,25 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
       };
     }),
 
-  seekMedia: (percent) =>
-    set((state) => {
-      const clamped = Math.max(0, Math.min(100, percent));
-      return {
-        media: {
-          ...state.media,
-          elapsedSec: Math.round((clamped / 100) * state.media.durationSec),
-        },
-      };
-    }),
+  seekMedia: (percent) => {
+    const current = get().media;
+    const clamped = Math.max(0, Math.min(100, percent));
+    if (current.isNativeSession) {
+      if (current.canSeek === false || current.durationSec <= 0) return;
+      const targetSec = Math.round((clamped / 100) * current.durationSec);
+      sendMediaControl({ command: "seek", positionSec: targetSec });
+      return;
+    }
+    if (!import.meta.env.DEV) return;
+    set((state) => ({
+      media: {
+        ...state.media,
+        elapsedSec: Math.round((clamped / 100) * state.media.durationSec),
+      },
+    }));
+  },
 
-  showSystemState: (kind, percent, customTitle, customSubtitle) => {
+  showSystemState: (kind, percent, customTitle, customSubtitle, options) => {
     const privacy = usePrivacyStore.getState();
     if (privacy.mode === "presentation" || get().presentationMode) return;
 
@@ -610,9 +797,10 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
       },
       download: {
         kind: "download",
-        title: customTitle ?? "Mengunduh Update",
-        subtitle: customSubtitle ?? "aura-v3-win64.exe • 14.2 MB/s",
-        percent: percent ?? 64,
+        title: customTitle ?? "Mengunduh File",
+        subtitle: customSubtitle ?? "Unduhan aktif",
+        percent: percent ?? 0,
+        indeterminate: options?.indeterminate ?? percent === undefined,
       },
       ai: {
         kind: "ai",
@@ -626,6 +814,43 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
         subtitle: customSubtitle ?? "Konfigurasi Aura V3 diperbarui",
         percent: 100,
       },
+      audio: {
+        kind: "audio",
+        title: customTitle ?? (options?.muted ? "Audio Dibisukan" : "Volume"),
+        subtitle: customSubtitle ?? "Output Audio Windows",
+        percent: percent ?? 0,
+        muted: options?.muted,
+      },
+      bluetooth: {
+        kind: "bluetooth",
+        title: customTitle ?? "Bluetooth",
+        subtitle: customSubtitle ?? "Perangkat Bluetooth",
+        percent: 100,
+      },
+      network: {
+        kind: "network",
+        title: customTitle ?? "Jaringan",
+        subtitle: customSubtitle ?? "Status koneksi Windows",
+        percent: 100,
+      },
+      usb: {
+        kind: "usb",
+        title: customTitle ?? "Perangkat USB",
+        subtitle: customSubtitle ?? "Perubahan perangkat terdeteksi",
+        percent: 100,
+      },
+      display: {
+        kind: "display",
+        title: customTitle ?? "Layar Diperbarui",
+        subtitle: customSubtitle ?? "Konfigurasi tampilan Windows",
+        percent: 100,
+      },
+      power: {
+        kind: "power",
+        title: customTitle ?? "Status Daya",
+        subtitle: customSubtitle ?? "Transisi daya sistem",
+        percent: 100,
+      },
     };
 
     set({
@@ -634,9 +859,21 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
       autoDismissPendingMs: null,
     });
 
-    if (kind === "success") {
-      triggerGlowBurst();
-      get().scheduleAutoDismiss(3000);
+    const transientKinds = new Set<SystemStateKind>([
+      "success",
+      "audio",
+      "bluetooth",
+      "network",
+      "usb",
+      "display",
+      "power",
+    ]);
+    if (options?.autoDismissMs) {
+      if (kind === "success") triggerGlowBurst();
+      get().scheduleAutoDismiss(options.autoDismissMs);
+    } else if (transientKinds.has(kind)) {
+      if (kind === "success") triggerGlowBurst();
+      get().scheduleAutoDismiss(kind === "audio" ? 2200 : 3200);
     }
   },
 
@@ -646,6 +883,11 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
       payload.percent,
       payload.title,
       payload.subtitle,
+      {
+        indeterminate: payload.indeterminate,
+        muted: payload.muted,
+        autoDismissMs: payload.autoDismissMs,
+      },
     );
   },
 
@@ -692,14 +934,14 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
 
   showStack: (expanded = false) => {
     clearManagedTimer();
-    set((state) => ({
+    set({
       activeMode: "stack",
       stackExpanded: expanded,
       stackHoverPaused: false,
-      notifications:
-        state.notifications.length > 0 ? state.notifications : INITIAL_NOTIFICATIONS,
-    }));
-    get().scheduleAutoDismiss(10000);
+    });
+    get().scheduleAutoDismiss(
+      get().notifications.length > 0 ? 10000 : 5000,
+    );
   },
 
   toggleStackExpanded: () => {
@@ -709,18 +951,32 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
   },
 
   pushStackNotification: (app) => {
-    const apps: MessageSourceApp[] = ["WhatsApp", "Gmail", "Telegram", "Discord"];
+    if (!import.meta.env.DEV) return;
+    const apps = ["WhatsApp", "Gmail", "Telegram", "Discord"];
     const chosen = app ?? apps[notificationCounter % apps.length];
     if (usePrivacyStore.getState().isAppExcluded(chosen)) return;
 
     notificationCounter += 1;
-    const item: AuraMessageItem = {
-      id: `stack-${notificationCounter}`,
-      ...SAMPLE_MESSAGES[chosen],
-    };
+    const res = validateAndNormalizeNotification(
+      {
+        id: `stack-${Date.now()}-${notificationCounter}`,
+        app: chosen,
+        sender: chosen,
+        title: `Simulasi Stack: ${chosen}`,
+        body: `Notifikasi simulasi development dari ${chosen}`,
+        source: "dev-simulator",
+      },
+      { defaultSource: "dev-simulator" },
+    );
+    if (!res.ok) return;
+
     set((state) => ({
       activeMode: "stack",
-      notifications: [item, ...state.notifications].slice(0, 12),
+      notifications: insertBoundedNotification(
+        state.notifications,
+        res.notification,
+        MAX_NOTIFICATION_HISTORY,
+      ),
     }));
     triggerGlowBurst();
     if (!get().stackHoverPaused) {
@@ -743,9 +999,49 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
               ? "media"
               : "idle"
             : state.activeMode,
-        returnModeAfterDismiss: remaining.length === 0 ? null : state.returnModeAfterDismiss,
+        returnModeAfterDismiss:
+          remaining.length === 0 ? null : state.returnModeAfterDismiss,
         stackExpanded: remaining.length === 0 ? false : state.stackExpanded,
         stackHoverPaused: remaining.length === 0 ? false : state.stackHoverPaused,
+      };
+    });
+  },
+
+  removeNotificationById: (id) => {
+    const restoreMode = get().returnModeAfterDismiss;
+    set((state) => {
+      const remaining = state.notifications.filter((item) => item.id !== id);
+      const isActiveRemoved = state.activeMessage?.id === id;
+      const shouldCloseMessage =
+        state.activeMode === "message" && isActiveRemoved;
+      const shouldCloseStack =
+        state.activeMode === "stack" && remaining.length === 0;
+
+      if (shouldCloseMessage || shouldCloseStack) {
+        clearManagedTimer();
+      }
+
+      const nextActiveMode =
+        shouldCloseMessage || shouldCloseStack
+          ? restoreMode === "media"
+            ? "media"
+            : "idle"
+          : state.activeMode;
+
+      return {
+        notifications: remaining,
+        activeMessage: isActiveRemoved ? null : state.activeMessage,
+        activeMode: nextActiveMode,
+        returnModeAfterDismiss:
+          shouldCloseMessage || shouldCloseStack
+            ? null
+            : state.returnModeAfterDismiss,
+        stackExpanded: shouldCloseStack ? false : state.stackExpanded,
+        stackHoverPaused: shouldCloseStack ? false : state.stackHoverPaused,
+        autoDismissPendingMs:
+          shouldCloseMessage || shouldCloseStack
+            ? null
+            : state.autoDismissPendingMs,
       };
     });
   },
@@ -787,7 +1083,8 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
       if (state.activeMode === "message" && state.messageLevel === 3) {
         return;
       }
-      const nextMode = state.returnModeAfterDismiss === "media" ? "media" : "idle";
+      const nextMode =
+        state.returnModeAfterDismiss === "media" ? "media" : "idle";
       set({
         activeMode: nextMode,
         returnModeAfterDismiss: null,
@@ -800,5 +1097,6 @@ export const useAuraStore = create<AuraStoreState>((set, get) => ({
 
   cleanupTimers: () => {
     clearManagedTimer();
+    notificationDeduplicator.clear();
   },
 }));

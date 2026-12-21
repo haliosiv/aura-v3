@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   ChevronUp,
@@ -50,6 +50,11 @@ export function LiveMediaIsland() {
   const prevTrack = useAuraStore((s) => s.prevTrack);
   const tickMediaProgress = useAuraStore((s) => s.tickMediaProgress);
   const seekMedia = useAuraStore((s) => s.seekMedia);
+  const [artworkFailed, setArtworkFailed] = useState(false);
+
+  useEffect(() => {
+    setArtworkFailed(false);
+  }, [media.artworkUrl]);
 
   useEffect(() => {
     if (!media.isPlaying) return;
@@ -59,10 +64,14 @@ export function LiveMediaIsland() {
     return () => window.clearInterval(intervalId);
   }, [media.isPlaying, tickMediaProgress]);
 
-  const progressPct = Math.min(
-    100,
-    Math.max(0, (media.elapsedSec / Math.max(1, media.durationSec)) * 100),
-  );
+  const progressPct =
+    media.durationSec > 0
+      ? Math.min(100, Math.max(0, (media.elapsedSec / media.durationSec) * 100))
+      : 0;
+  const canSeek = media.canSeek !== false && media.durationSec > 0;
+  const canPrev = media.canPrevious !== false;
+  const canNext = media.canNext !== false;
+  const canPlayPause = media.canPlayPause !== false;
 
   if (!media.expanded) {
     return (
@@ -75,14 +84,23 @@ export function LiveMediaIsland() {
         onClick={toggleMediaExpanded}
         className="flex cursor-pointer items-center gap-2.5 px-3 py-2"
       >
-        <span
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-white/15 shadow-inner"
-          style={{
-            background: `linear-gradient(135deg, ${media.dominantColor}, ${media.secondaryColor})`,
-          }}
-        >
-          <Music2 className="h-3.5 w-3.5 text-white drop-shadow" />
-        </span>
+        {media.artworkUrl && !artworkFailed ? (
+          <img
+            src={media.artworkUrl}
+            alt={media.title}
+            onError={() => setArtworkFailed(true)}
+            className="h-6 w-6 shrink-0 rounded-lg border border-white/15 object-cover shadow-inner"
+          />
+        ) : (
+          <span
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-white/15 shadow-inner"
+            style={{
+              background: `linear-gradient(135deg, ${media.dominantColor}, ${media.secondaryColor})`,
+            }}
+          >
+            <Music2 className="h-3.5 w-3.5 text-white drop-shadow" />
+          </span>
+        )}
 
         <span className="max-w-[148px] truncate text-[12.5px] font-medium text-white">
           {media.title}
@@ -104,21 +122,31 @@ export function LiveMediaIsland() {
     >
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <div
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 shadow-md"
-            style={{
-              background: `linear-gradient(135deg, ${media.dominantColor}, ${media.secondaryColor})`,
-            }}
-          >
-            <Music2 className="h-5 w-5 text-white drop-shadow" />
-          </div>
+          {media.artworkUrl && !artworkFailed ? (
+            <img
+              src={media.artworkUrl}
+              alt={media.title}
+              onError={() => setArtworkFailed(true)}
+              className="h-11 w-11 shrink-0 rounded-xl border border-white/15 object-cover shadow-md"
+            />
+          ) : (
+            <div
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 shadow-md"
+              style={{
+                background: `linear-gradient(135deg, ${media.dominantColor}, ${media.secondaryColor})`,
+              }}
+            >
+              <Music2 className="h-5 w-5 text-white drop-shadow" />
+            </div>
+          )}
 
           <div className="min-w-0">
             <p className="truncate text-[13.5px] font-semibold text-white">
               {media.title}
             </p>
             <p className="truncate text-[11.5px] text-zinc-300/80">
-              {media.artist}
+              {media.artist || media.sourceApp || "Media"}
+              {media.sourceApp && media.artist ? ` • ${media.sourceApp}` : ""}
             </p>
           </div>
         </div>
@@ -130,13 +158,20 @@ export function LiveMediaIsland() {
       <div className="mt-3">
         <button
           type="button"
-          aria-label="Geser posisi lagu"
+          disabled={!canSeek}
+          aria-label={
+            canSeek ? "Geser posisi lagu" : "Seek tidak didukung sesi ini"
+          }
           onClick={(e) => {
+            if (!canSeek) return;
             const rect = e.currentTarget.getBoundingClientRect();
             const pct = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
             seekMedia(pct);
           }}
-          className="group relative flex h-3 w-full cursor-pointer items-center"
+          className={[
+            "group relative flex h-3 w-full items-center",
+            canSeek ? "cursor-pointer" : "cursor-default opacity-75",
+          ].join(" ")}
         >
           <span className="h-1.5 w-full overflow-hidden rounded-full bg-white/12">
             <span
@@ -161,18 +196,20 @@ export function LiveMediaIsland() {
         <div className="flex items-center gap-1.5">
           <button
             type="button"
+            disabled={!canPrev}
             onClick={prevTrack}
             aria-label="Lagu sebelumnya"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/8 text-zinc-200 transition-colors hover:bg-white/16 hover:text-white cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/8 text-zinc-200 transition-colors hover:bg-white/16 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
           >
             <SkipBack className="h-3.5 w-3.5" />
           </button>
 
           <button
             type="button"
+            disabled={!canPlayPause}
             onClick={toggleMediaPlay}
             aria-label={media.isPlaying ? "Jeda" : "Putar"}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-950 transition-transform hover:scale-105 cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-950 transition-transform hover:scale-105 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
             style={{ backgroundColor: media.dominantColor }}
           >
             {media.isPlaying ? (
@@ -184,9 +221,10 @@ export function LiveMediaIsland() {
 
           <button
             type="button"
+            disabled={!canNext}
             onClick={nextTrack}
             aria-label="Lagu berikutnya"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/8 text-zinc-200 transition-colors hover:bg-white/16 hover:text-white cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/8 text-zinc-200 transition-colors hover:bg-white/16 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
           >
             <SkipForward className="h-3.5 w-3.5" />
           </button>

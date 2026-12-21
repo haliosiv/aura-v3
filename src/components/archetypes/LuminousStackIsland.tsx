@@ -1,6 +1,9 @@
+import { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Layers, PauseCircle, Trash2, X } from "lucide-react";
-import { MESSAGE_APP_ACCENTS, useAuraStore } from "../../store/useAuraStore";
+import { openNotificationCenter } from "../../lib/aura";
+import { resolveAppVisualIdentity } from "../../lib/notifications";
+import { useAuraStore } from "../../store/useAuraStore";
 import { usePrivacyStore } from "../../store/usePrivacyStore";
 
 export function LuminousStackIsland() {
@@ -11,16 +14,32 @@ export function LuminousStackIsland() {
   const dismissStackItem = useAuraStore((s) => s.dismissStackItem);
   const clearStack = useAuraStore((s) => s.clearStack);
   const setStackHoverPaused = useAuraStore((s) => s.setStackHoverPaused);
-  const privacyMode = usePrivacyStore((s) => s.mode);
+  const getEffectiveModeForApp = usePrivacyStore(
+    (s) => s.getEffectiveModeForApp,
+  );
 
   const visibleCollapsed = notifications.slice(0, 3);
   const extraCount = Math.max(0, notifications.length - 1);
   const visibleExpanded = notifications.slice(0, 5);
   const overflowCount = Math.max(0, notifications.length - 5);
+  const topItem = visibleCollapsed[0];
+
+  // Reset hover-reveal state when the top notification changes so content never leaks
+  useEffect(() => {
+    setStackHoverPaused(false);
+  }, [topItem?.id, setStackHoverPaused]);
 
   if (!stackExpanded) {
-    const topItem = visibleCollapsed[0];
     const extraLayers = Math.min(2, Math.max(0, visibleCollapsed.length - 1));
+    const topMode = topItem
+      ? getEffectiveModeForApp([
+          topItem.appId,
+          topItem.aumid,
+          topItem.packageIdentity,
+          topItem.app,
+        ])
+      : "full";
+    const isTopRedacted = topMode === "private" || topMode === "app";
 
     return (
       <motion.div
@@ -55,7 +74,7 @@ export function LuminousStackIsland() {
             </span>
             <span className="truncate text-[12.5px] font-semibold text-white">
               {topItem
-                ? privacyMode === "private"
+                ? isTopRedacted
                   ? topItem.app
                   : topItem.sender
                 : "Luminous Stack"}
@@ -71,11 +90,11 @@ export function LuminousStackIsland() {
 
         {topItem && (
           <p className="mt-1.5 truncate text-[11.5px] text-zinc-200/85">
-            {privacyMode === "private"
+            {isTopRedacted
               ? "Detail notifikasi disembunyikan"
-              : privacyMode === "sender" && !stackHoverPaused
+              : topMode === "sender" && !stackHoverPaused
                 ? "Isi tersembunyi • arahkan kursor untuk buka"
-                : topItem.preview}
+                : topItem.preview || topItem.title}
           </p>
         )}
 
@@ -121,6 +140,13 @@ export function LuminousStackIsland() {
         <div className="flex items-center gap-1.5">
           <button
             type="button"
+            onClick={openNotificationCenter}
+            className="rounded-lg px-2 py-0.5 text-[10.5px] font-medium text-sky-300 transition-colors hover:bg-white/10 hover:text-sky-200 cursor-pointer"
+          >
+            Pusat
+          </button>
+          <button
+            type="button"
             onClick={toggleStackExpanded}
             className="rounded-lg px-2 py-0.5 text-[10.5px] font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
           >
@@ -141,7 +167,18 @@ export function LuminousStackIsland() {
       <div className="aura-stack-scroll flex max-h-[214px] flex-col gap-1.5 overflow-y-auto pr-1">
         <AnimatePresence initial={false}>
           {visibleExpanded.map((item) => {
-            const accent = MESSAGE_APP_ACCENTS[item.app];
+            const accent = resolveAppVisualIdentity(
+              item.app,
+              item.category,
+              item.accentColor,
+            );
+            const itemMode = getEffectiveModeForApp([
+              item.appId,
+              item.aumid,
+              item.packageIdentity,
+              item.app,
+            ]);
+            const itemRedacted = itemMode === "private" || itemMode === "app";
             return (
               <motion.div
                 key={item.id}
@@ -154,21 +191,29 @@ export function LuminousStackIsland() {
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <span
-                      className="inline-block h-2 w-2 rounded-full"
-                      style={{ backgroundColor: accent.color }}
-                    />
+                    {item.icon ? (
+                      <img
+                        src={item.icon}
+                        alt={item.app}
+                        className="h-3.5 w-3.5 shrink-0 rounded-full object-cover"
+                      />
+                    ) : (
+                      <span
+                        className="inline-block h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: accent.color }}
+                      />
+                    )}
                     <span className="truncate text-[11.5px] font-semibold text-white">
-                      {privacyMode === "private" ? item.app : item.sender}
+                      {itemRedacted ? item.app : item.sender}
                     </span>
                     <span className="text-[10px] text-zinc-400">
                       • {item.app} • {item.timestamp}
                     </span>
                   </div>
                   <p className="mt-0.5 line-clamp-1 text-[11px] text-zinc-200/85">
-                    {privacyMode === "private"
+                    {itemRedacted
                       ? "Konten disembunyikan oleh Privacy Shield"
-                      : item.preview}
+                      : item.preview || item.title}
                   </p>
                 </div>
 

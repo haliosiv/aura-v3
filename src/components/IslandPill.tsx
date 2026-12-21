@@ -7,17 +7,17 @@ import {
   type PointerEvent,
 } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Sparkles } from "lucide-react";
+import { Bell, Sparkles } from "lucide-react";
 import {
   getInitialConfig,
+  openNotificationCenter,
   resetHoverZones,
   setZoneHovered,
   subscribeAuraEvents,
+  syncNotificationHistoryToMain,
 } from "../lib/aura";
-import {
-  MESSAGE_APP_ACCENTS,
-  useAuraStore,
-} from "../store/useAuraStore";
+import { resolveAppVisualIdentity } from "../lib/notifications";
+import { useAuraStore } from "../store/useAuraStore";
 import { usePrivacyStore } from "../store/usePrivacyStore";
 import {
   AURA_PRESETS,
@@ -66,6 +66,8 @@ export function IslandPill() {
   const presentationMode = useAuraStore((s) => s.presentationMode);
   const studioNotice = useAuraStore((s) => s.studioNotice);
   const activeMessage = useAuraStore((s) => s.activeMessage);
+  const notifications = useAuraStore((s) => s.notifications);
+  const mutedUntilByApp = useAuraStore((s) => s.mutedUntilByApp);
   const media = useAuraStore((s) => s.media);
   const systemState = useAuraStore((s) => s.systemState);
   const setPresentationMode = useAuraStore((s) => s.setPresentationMode);
@@ -73,6 +75,12 @@ export function IslandPill() {
   const routeIncomingNotification = useAuraStore(
     (s) => s.routeIncomingNotification,
   );
+  const removeNotificationById = useAuraStore(
+    (s) => s.removeNotificationById,
+  );
+  const clearStack = useAuraStore((s) => s.clearStack);
+  const muteMessageApp = useAuraStore((s) => s.muteMessageApp);
+  const unmuteMessageApp = useAuraStore((s) => s.unmuteMessageApp);
   const previewStyleNotification = useAuraStore(
     (s) => s.previewStyleNotification,
   );
@@ -212,14 +220,21 @@ export function IslandPill() {
       },
       onNotification: (payload) => {
         wakeIsland();
-        routeIncomingNotification({
-          app: payload.app,
-          sender: payload.sender,
-          subject: payload.subject ?? payload.app,
-          preview: payload.preview ?? payload.body,
-          body: payload.body,
-          timestamp: payload.timestamp ?? "Baru saja",
-        });
+        routeIncomingNotification(payload);
+      },
+      onNotificationRemoved: ({ id }) => {
+        removeNotificationById(id);
+      },
+      onNotificationCenterAction: (action) => {
+        if (action.type === "dismiss") {
+          removeNotificationById(action.id);
+        } else if (action.type === "clear") {
+          clearStack();
+        } else if (action.type === "mute") {
+          muteMessageApp(action.app);
+        } else if (action.type === "unmute") {
+          unmuteMessageApp(action.app);
+        }
       },
       onMediaUpdate: (payload) => {
         wakeIsland();
@@ -248,16 +263,28 @@ export function IslandPill() {
     };
   }, [
     cleanupTimers,
+    clearStack,
+    muteMessageApp,
     previewStyleNotification,
     receiveBridgeMedia,
     receiveBridgeSystemState,
+    removeNotificationById,
     routeIncomingNotification,
     setPresentationMode,
     setStudioNotice,
     triggerGlowBurst,
+    unmuteMessageApp,
     updateBatteryStatus,
     wakeIsland,
   ]);
+
+  // Sync memory-only notification history to Main so Aura Notification Center stays live
+  useEffect(() => {
+    syncNotificationHistoryToMain({
+      notifications,
+      mutedUntilByApp,
+    });
+  }, [notifications, mutedUntilByApp]);
 
   const handleMouseEnter = () => {
     setIsHovered(true);
@@ -315,7 +342,11 @@ export function IslandPill() {
     !activeMessage.isStylePreview &&
     isAdaptiveAllowed
   ) {
-    const accent = MESSAGE_APP_ACCENTS[activeMessage.app];
+    const accent = resolveAppVisualIdentity(
+      activeMessage.app,
+      activeMessage.category,
+      activeMessage.accentColor,
+    );
     resolvedColor = accent.color;
     resolvedSecondary = accent.secondary;
   } else if (activeMode === "media") {
@@ -608,13 +639,32 @@ export function IslandPill() {
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -4 }}
-                    className="text-[11px] font-medium text-zinc-300/85 tabular-nums"
+                    className="flex items-center gap-2 text-[11px] font-medium text-zinc-300/85 tabular-nums"
                   >
-                    {clickCount > 0
-                      ? `Klik #${clickCount}`
-                      : isHovered
-                        ? "Interaktif"
-                        : activePreset.name}
+                    <span>
+                      {clickCount > 0
+                        ? `Klik #${clickCount}`
+                        : isHovered
+                          ? "Interaktif"
+                          : activePreset.name}
+                    </span>
+                    {(isHovered || notifications.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openNotificationCenter();
+                        }}
+                        aria-label="Buka Pusat Notifikasi Aura"
+                        title="Buka Pusat Notifikasi Aura"
+                        className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 transition-colors hover:bg-white/20 cursor-pointer"
+                      >
+                        <Bell className="h-2.5 w-2.5" />
+                        {notifications.length > 0 && (
+                          <span>{notifications.length}</span>
+                        )}
+                      </button>
+                    )}
                   </motion.span>
                 )}
               </AnimatePresence>

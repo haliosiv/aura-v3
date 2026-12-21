@@ -11,7 +11,9 @@
     "build": "tsc && tsc -p tsconfig.electron.json && node scripts/build-electron.mjs && vite build",
     "preview": "vite preview",
     "start": "npm run build && node scripts/run-electron.mjs",
-    "dist:win": "npm run build && electron-builder --win"
+    "test": "esbuild tests/notifications.test.ts tests/appIdentityResolver.test.ts tests/notificationRouter.test.ts tests/privacyShield.test.ts tests/systemEventEngine.test.ts tests/security.test.ts --bundle --platform=node --format=cjs --outdir=dist-test --out-extension:.js=.cjs && node --test dist-test/notifications.test.cjs dist-test/appIdentityResolver.test.cjs dist-test/notificationRouter.test.cjs dist-test/privacyShield.test.cjs dist-test/systemEventEngine.test.cjs dist-test/security.test.cjs",
+    "build:connector": "node scripts/build-win-connector.mjs",
+    "dist:win": "npm run build:connector && npm run build && electron-builder --win"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",

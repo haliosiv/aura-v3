@@ -8,18 +8,30 @@ interface PrivacyStoreState {
   mode: PrivacyShieldMode;
   previousNonPresentationMode: Exclude<PrivacyShieldMode, "presentation">;
   excludedApps: string[];
+  appModeOverrides: Record<string, Exclude<PrivacyShieldMode, "presentation">>;
+  respectWindowsFocus: boolean;
   setPrivacyMode: (mode: PrivacyShieldMode, syncMain?: boolean) => void;
+  setAppPrivacyOverride: (
+    appIdentityKey: string,
+    mode: Exclude<PrivacyShieldMode, "presentation"> | null,
+  ) => void;
+  setRespectWindowsFocus: (enabled: boolean) => void;
   addExcludedApp: (appName: string) => void;
   removeExcludedApp: (appName: string) => void;
   toggleExcludedApp: (appName: string) => void;
   applyRemotePrivacy: (payload: PrivacySyncPayload) => void;
   isAppExcluded: (appName: string) => boolean;
+  getEffectiveModeForApp: (
+    appIdentityKeys: Array<string | undefined>,
+  ) => PrivacyShieldMode;
 }
 
 export const usePrivacyStore = create<PrivacyStoreState>((set, get) => ({
   mode: "full",
   previousNonPresentationMode: "full",
   excludedApps: [],
+  appModeOverrides: {},
+  respectWindowsFocus: true,
 
   setPrivacyMode: (mode, syncMain = true) => {
     const current = get().mode;
@@ -31,6 +43,8 @@ export const usePrivacyStore = create<PrivacyStoreState>((set, get) => ({
       mode,
       previousNonPresentationMode: nextNonPres,
       excludedApps: get().excludedApps,
+      appModeOverrides: get().appModeOverrides,
+      respectWindowsFocus: get().respectWindowsFocus,
     };
 
     set(nextPayload);
@@ -38,6 +52,40 @@ export const usePrivacyStore = create<PrivacyStoreState>((set, get) => ({
     if (syncMain) {
       syncPrivacyToMain(nextPayload);
     }
+  },
+
+  setAppPrivacyOverride: (appIdentityKey, mode) => {
+    const normalized = appIdentityKey.trim().toLowerCase();
+    if (!normalized) return;
+
+    const current = get();
+    const nextOverrides = { ...current.appModeOverrides };
+    if (mode === null) {
+      delete nextOverrides[normalized];
+    } else {
+      nextOverrides[normalized] = mode;
+    }
+
+    set({ appModeOverrides: nextOverrides });
+    syncPrivacyToMain({
+      mode: current.mode,
+      previousNonPresentationMode: current.previousNonPresentationMode,
+      excludedApps: current.excludedApps,
+      appModeOverrides: nextOverrides,
+      respectWindowsFocus: current.respectWindowsFocus,
+    });
+  },
+
+  setRespectWindowsFocus: (enabled) => {
+    const current = get();
+    set({ respectWindowsFocus: enabled });
+    syncPrivacyToMain({
+      mode: current.mode,
+      previousNonPresentationMode: current.previousNonPresentationMode,
+      excludedApps: current.excludedApps,
+      appModeOverrides: current.appModeOverrides,
+      respectWindowsFocus: enabled,
+    });
   },
 
   addExcludedApp: (appName) => {
@@ -59,6 +107,8 @@ export const usePrivacyStore = create<PrivacyStoreState>((set, get) => ({
       mode: current.mode,
       previousNonPresentationMode: current.previousNonPresentationMode,
       excludedApps: nextApps,
+      appModeOverrides: current.appModeOverrides,
+      respectWindowsFocus: current.respectWindowsFocus,
     });
   },
 
@@ -73,6 +123,8 @@ export const usePrivacyStore = create<PrivacyStoreState>((set, get) => ({
       mode: current.mode,
       previousNonPresentationMode: current.previousNonPresentationMode,
       excludedApps: nextApps,
+      appModeOverrides: current.appModeOverrides,
+      respectWindowsFocus: current.respectWindowsFocus,
     });
   },
 
@@ -95,11 +147,24 @@ export const usePrivacyStore = create<PrivacyStoreState>((set, get) => ({
       mode: payload.mode,
       previousNonPresentationMode: payload.previousNonPresentationMode,
       excludedApps: payload.excludedApps,
+      appModeOverrides: payload.appModeOverrides ?? {},
+      respectWindowsFocus: payload.respectWindowsFocus ?? true,
     });
   },
 
   isAppExcluded: (appName) => {
     const target = appName.trim().toLowerCase();
     return get().excludedApps.some((item) => item.toLowerCase() === target);
+  },
+
+  getEffectiveModeForApp: (appIdentityKeys) => {
+    const current = get();
+    if (current.mode === "presentation") return "presentation";
+    for (const rawKey of appIdentityKeys) {
+      if (!rawKey) continue;
+      const override = current.appModeOverrides[rawKey.trim().toLowerCase()];
+      if (override) return override;
+    }
+    return current.mode;
   },
 }));

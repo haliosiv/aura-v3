@@ -1,37 +1,39 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
+  AlertTriangle,
+  Bell,
   BellOff,
+  Calendar,
+  Cpu,
   Eye,
   ExternalLink,
   Lock,
   Mail,
   MessageCircle,
-  MessageSquare,
-  Send,
   Shield,
   Sparkles,
   X,
 } from "lucide-react";
-import {
-  MESSAGE_APP_ACCENTS,
-  type MessageSourceApp,
-  useAuraStore,
-} from "../../store/useAuraStore";
+import { resolveAppVisualIdentity } from "../../lib/notifications";
+import { useAuraStore } from "../../store/useAuraStore";
 import { usePrivacyStore } from "../../store/usePrivacyStore";
 import { useThemeStore } from "../../store/useThemeStore";
+import type { UniversalNotification } from "../../types/aura";
 
 function AppBadge({
-  app,
-  isStylePreview,
+  notification,
 }: {
-  app: MessageSourceApp;
-  isStylePreview?: boolean;
+  notification: UniversalNotification;
 }) {
-  const accent = MESSAGE_APP_ACCENTS[app];
+  const [iconFailed, setIconFailed] = useState(false);
   const glowColor = useThemeStore((s) => s.theme.glow.color);
 
-  if (isStylePreview) {
+  useEffect(() => {
+    setIconFailed(false);
+  }, [notification.id, notification.icon]);
+
+  if (notification.isStylePreview) {
     return (
       <span
         className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/15"
@@ -45,14 +47,35 @@ function AppBadge({
     );
   }
 
+  const accent = resolveAppVisualIdentity(
+    notification.app,
+    notification.category,
+    notification.accentColor,
+  );
+
+  if (notification.icon && !iconFailed) {
+    return (
+      <img
+        src={notification.icon}
+        alt={notification.app}
+        onError={() => setIconFailed(true)}
+        className="h-6 w-6 shrink-0 rounded-full border border-white/15 object-cover"
+      />
+    );
+  }
+
   const Icon =
-    app === "WhatsApp"
-      ? MessageCircle
-      : app === "Gmail"
-        ? Mail
-        : app === "Telegram"
-          ? Send
-          : MessageSquare;
+    accent.iconKey === "mail"
+      ? Mail
+      : accent.iconKey === "message"
+        ? MessageCircle
+        : accent.iconKey === "system"
+          ? Cpu
+          : accent.iconKey === "alert"
+            ? AlertTriangle
+            : accent.iconKey === "calendar"
+              ? Calendar
+              : Bell;
 
   return (
     <span
@@ -72,17 +95,41 @@ export function SmartMessageIsland() {
   const muteMessageApp = useAuraStore((s) => s.muteMessageApp);
   const dismissMessage = useAuraStore((s) => s.dismissMessage);
 
-  const privacyMode = usePrivacyStore((s) => s.mode);
+  const getEffectiveModeForApp = usePrivacyStore(
+    (s) => s.getEffectiveModeForApp,
+  );
   const [hoveredReveal, setHoveredReveal] = useState(false);
   const [clickedReveal, setClickedReveal] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+
+  // Reset per-message reveal state so sequential notifications in "sender" mode never leak
+  useEffect(() => {
+    setHoveredReveal(false);
+    setClickedReveal(false);
+    setImageFailed(false);
+  }, [activeMessage?.id]);
 
   if (!activeMessage) return null;
 
-  const accent = MESSAGE_APP_ACCENTS[activeMessage.app];
+  const privacyMode = getEffectiveModeForApp([
+    activeMessage.appId,
+    activeMessage.aumid,
+    activeMessage.packageIdentity,
+    activeMessage.app,
+  ]);
+
+  const accent = resolveAppVisualIdentity(
+    activeMessage.app,
+    activeMessage.category,
+    activeMessage.accentColor,
+  );
   const themeGlowColor = useThemeStore((s) => s.theme.glow.color);
 
-  // Mode: "private" -> only app name & glow
-  if (privacyMode === "private" && !activeMessage.isStylePreview) {
+  // Mode: "private" or "app" -> only app identity / private shield & glow
+  if (
+    (privacyMode === "private" || privacyMode === "app") &&
+    !activeMessage.isStylePreview
+  ) {
     return (
       <motion.div
         layout
@@ -92,7 +139,7 @@ export function SmartMessageIsland() {
         transition={{ type: "spring", stiffness: 440, damping: 32 }}
         className="flex items-center gap-2.5 px-3.5 py-2"
       >
-        <AppBadge app={activeMessage.app} />
+        <AppBadge notification={activeMessage} />
         <span className="text-[12.5px] font-semibold text-white">
           {activeMessage.app}
         </span>
@@ -116,6 +163,24 @@ export function SmartMessageIsland() {
   const isSenderOnlyMasked =
     privacyMode === "sender" && !hoveredReveal && !clickedReveal;
 
+  const hasBodyText = activeMessage.body.trim().length > 0;
+  const headingText =
+    activeMessage.sender && activeMessage.sender !== activeMessage.app
+      ? activeMessage.sender
+      : activeMessage.title;
+
+  const progressPct = activeMessage.progress
+    ? Math.max(
+        0,
+        Math.min(
+          100,
+          (activeMessage.progress.value /
+            Math.max(1, activeMessage.progress.max ?? 100)) *
+            100,
+        ),
+      )
+    : null;
+
   if (messageLevel === 1) {
     return (
       <motion.div
@@ -134,12 +199,9 @@ export function SmartMessageIsland() {
         }}
         className="flex cursor-pointer items-center gap-2.5 px-3.5 py-2"
       >
-        <AppBadge
-          app={activeMessage.app}
-          isStylePreview={activeMessage.isStylePreview}
-        />
-        <span className="max-w-[140px] truncate text-[12.5px] font-semibold text-white">
-          {activeMessage.sender}
+        <AppBadge notification={activeMessage} />
+        <span className="max-w-[148px] truncate text-[12.5px] font-semibold text-white">
+          {headingText}
         </span>
         <span className="h-3 w-px bg-white/15" />
         <span
@@ -147,7 +209,9 @@ export function SmartMessageIsland() {
           style={{ color: accent.color }}
         >
           {privacyMode === "sender" && <Lock className="h-3 w-3" />}
-          Pesan baru
+          {activeMessage.priority === "urgent" || activeMessage.priority === "high"
+            ? "Prioritas"
+            : "Notifikasi baru"}
         </span>
       </motion.div>
     );
@@ -181,15 +245,12 @@ export function SmartMessageIsland() {
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <AppBadge
-              app={activeMessage.app}
-              isStylePreview={activeMessage.isStylePreview}
-            />
+            <AppBadge notification={activeMessage} />
             <span className="truncate text-[12.5px] font-semibold text-white">
-              {activeMessage.sender}
+              {headingText}
             </span>
             <span
-              className="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+              className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium"
               style={{
                 backgroundColor: badgeBg,
                 color: badgeColor,
@@ -203,16 +264,31 @@ export function SmartMessageIsland() {
           </span>
         </div>
 
-        <p className="mt-1.5 line-clamp-2 text-[12px] leading-relaxed text-zinc-200/90">
-          {isSenderOnlyMasked && !activeMessage.isStylePreview ? (
-            <span className="inline-flex items-center gap-1.5 text-zinc-400 italic">
-              <Eye className="h-3 w-3" />
-              Isi disembunyikan • arahkan kursor atau klik untuk melihat
-            </span>
-          ) : (
-            activeMessage.preview
-          )}
-        </p>
+        {(hasBodyText || activeMessage.title !== headingText) && (
+          <p className="mt-1.5 line-clamp-2 whitespace-pre-line text-[12px] leading-relaxed text-zinc-200/90">
+            {isSenderOnlyMasked && !activeMessage.isStylePreview ? (
+              <span className="inline-flex items-center gap-1.5 text-zinc-400 italic">
+                <Eye className="h-3 w-3" />
+                Isi disembunyikan • arahkan kursor atau klik untuk melihat
+              </span>
+            ) : (
+              activeMessage.preview || activeMessage.title
+            )}
+          </p>
+        )}
+
+        {progressPct !== null && (
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full origin-left rounded-full transition-transform duration-300"
+              style={{
+                width: "100%",
+                transform: `scaleX(${Math.max(0.03, progressPct / 100)})`,
+                backgroundColor: badgeColor,
+              }}
+            />
+          </div>
+        )}
 
         <div className="mt-1.5 flex items-center justify-between text-[10px] text-zinc-400/80">
           <span>
@@ -243,17 +319,14 @@ export function SmartMessageIsland() {
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <AppBadge
-            app={activeMessage.app}
-            isStylePreview={activeMessage.isStylePreview}
-          />
+          <AppBadge notification={activeMessage} />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="truncate text-[13px] font-semibold text-white">
-                {activeMessage.sender}
+                {headingText}
               </span>
               <span
-                className="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium"
                 style={{
                   backgroundColor: accent.badgeBg,
                   color: accent.color,
@@ -261,9 +334,16 @@ export function SmartMessageIsland() {
               >
                 {activeMessage.app}
               </span>
+              {(activeMessage.priority === "high" ||
+                activeMessage.priority === "urgent") && (
+                <span className="shrink-0 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase text-amber-300">
+                  {activeMessage.priority}
+                </span>
+              )}
             </div>
             <p className="truncate text-[11px] text-zinc-400">
-              {activeMessage.subject} • {activeMessage.timestamp}
+              {activeMessage.subject || activeMessage.title} •{" "}
+              {activeMessage.timestamp}
             </p>
           </div>
         </div>
@@ -278,21 +358,51 @@ export function SmartMessageIsland() {
         </button>
       </div>
 
-      <p
-        onClick={() => {
-          if (privacyMode === "sender") setClickedReveal((v) => !v);
-        }}
-        className="mt-2.5 text-[12.5px] leading-relaxed text-zinc-100/90"
-      >
-        {isSenderOnlyMasked ? (
-          <span className="inline-flex cursor-pointer items-center gap-1.5 text-zinc-400 italic">
-            <Eye className="h-3.5 w-3.5" />
-            Isi disembunyikan (Sender Only) — arahkan kursor atau klik
-          </span>
-        ) : (
-          activeMessage.body
-        )}
-      </p>
+      {hasBodyText && (
+        <p
+          onClick={() => {
+            if (privacyMode === "sender") setClickedReveal((v) => !v);
+          }}
+          className="mt-2.5 whitespace-pre-line text-[12.5px] leading-relaxed text-zinc-100/90"
+        >
+          {isSenderOnlyMasked ? (
+            <span className="inline-flex cursor-pointer items-center gap-1.5 text-zinc-400 italic">
+              <Eye className="h-3.5 w-3.5" />
+              Isi disembunyikan (Sender Only) — arahkan kursor atau klik
+            </span>
+          ) : (
+            activeMessage.body
+          )}
+        </p>
+      )}
+
+      {activeMessage.image && !imageFailed && !isSenderOnlyMasked && (
+        <img
+          src={activeMessage.image}
+          alt={activeMessage.title}
+          onError={() => setImageFailed(true)}
+          className="mt-2.5 max-h-28 w-full rounded-xl border border-white/10 object-cover"
+        />
+      )}
+
+      {progressPct !== null && (
+        <div className="mt-2.5">
+          <div className="mb-1 flex justify-between text-[10px] text-zinc-400">
+            <span>{activeMessage.progress?.status ?? "Progres"}</span>
+            <span className="tabular-nums">{Math.round(progressPct)}%</span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full origin-left rounded-full transition-transform duration-300"
+              style={{
+                width: "100%",
+                transform: `scaleX(${Math.max(0.03, progressPct / 100)})`,
+                backgroundColor: accent.color,
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       <div className="mt-3 flex items-center gap-1.5">
         <button

@@ -8,6 +8,8 @@ node_modules/
 dist/
 dist-ssr/
 dist-electron/
+dist-test/
+dist-connector/
 release/
 
 # Editor

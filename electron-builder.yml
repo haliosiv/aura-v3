@@ -9,6 +9,11 @@ files:
   - dist-electron/**
   - assets/**
   - package.json
+extraResources:
+  - from: dist-connector/AuraWindowsConnector.exe
+    to: connector/AuraWindowsConnector.exe
+  - from: dist-connector/AuraWindowsConnector.msix
+    to: connector/AuraWindowsConnector.msix
 win:
   icon: assets/icon.ico
   target:

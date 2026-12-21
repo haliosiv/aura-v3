@@ -1,5 +1,7 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
 import {
+  Activity,
+  Bell,
   Check,
   Code2,
   Palette,
@@ -11,11 +13,26 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  controlLocalBridge,
+  controlWindowsConnector,
+  dispatchNotificationCenterAction,
+  getConnectivitySnapshot,
   getInitialConfig,
+  getNotificationHistory,
+  getWindowsConnectorStatus,
+  reconcileWindowsNotifications,
+  requestWindowsNotificationAccess,
   subscribeAuraEvents,
   triggerIslandBurst,
   triggerIslandStylePreview,
 } from "../lib/aura";
+import { ConnectivityDashboardTab } from "./ConnectivityDashboardTab";
+import { NotificationCenterTab } from "./NotificationCenterTab";
+import type {
+  ConnectivitySnapshot,
+  UniversalNotification,
+  WindowsConnectorStatus,
+} from "../types/aura";
 import {
   usePrivacyStore,
   type PrivacyShieldMode,
@@ -29,7 +46,12 @@ import {
   type ThemePresetId,
 } from "../store/useThemeStore";
 
-type StudioTab = "visual" | "privacy" | "custom";
+type StudioTab =
+  | "notifications"
+  | "connectivity"
+  | "visual"
+  | "privacy"
+  | "custom";
 
 const PRESET_LIST = Object.values(AURA_PRESETS);
 
@@ -62,9 +84,14 @@ const PRIVACY_OPTIONS: Array<{
     desc: "Sembunyikan isi pesan sampai kursor diarahkan atau diklik.",
   },
   {
+    id: "app",
+    title: "App Only",
+    desc: "Redaksi isi & pengirim di main process; tampilkan nama aplikasi saja.",
+  },
+  {
     id: "private",
     title: "Private Mode",
-    desc: "Hanya tampilkan nama aplikasi sumber dan aksen glow.",
+    desc: "Redaksi seluruh detail sensitif sebelum dikirim ke renderer.",
   },
   {
     id: "presentation",
@@ -101,6 +128,16 @@ export function AuraStudioApp() {
   const [jsonDirty, setJsonDirty] = useState(false);
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [jsonApplied, setJsonApplied] = useState(false);
+  const [connectorStatus, setConnectorStatus] =
+    useState<WindowsConnectorStatus | null>(null);
+  const [connectivitySnapshot, setConnectivitySnapshot] =
+    useState<ConnectivitySnapshot | null>(null);
+  const [historyNotifications, setHistoryNotifications] = useState<
+    UniversalNotification[]
+  >([]);
+  const [mutedUntilByApp, setMutedUntilByApp] = useState<
+    Record<string, number>
+  >({});
 
   useEffect(() => {
     let mounted = true;
@@ -113,12 +150,54 @@ export function AuraStudioApp() {
       setJsonDirty(false);
     });
 
+    void getWindowsConnectorStatus().then((status) => {
+      if (mounted && status) {
+        setConnectorStatus(status);
+      }
+    });
+
+    void getConnectivitySnapshot().then((snap) => {
+      if (mounted && snap) {
+        setConnectivitySnapshot(snap);
+      }
+    });
+
+    void getNotificationHistory().then((snapshot) => {
+      if (!mounted || !snapshot) return;
+      setHistoryNotifications(snapshot.notifications);
+      setMutedUntilByApp(snapshot.mutedUntilByApp);
+    });
+
     const unsubscribe = subscribeAuraEvents({
       onThemeSynced: (remoteTheme) => {
         useThemeStore.getState().applyRemoteTheme(remoteTheme);
       },
       onPrivacySynced: (remotePrivacy) => {
         usePrivacyStore.getState().applyRemotePrivacy(remotePrivacy);
+      },
+      onConnectorStatus: (status) => {
+        if (mounted) {
+          setConnectorStatus(status);
+          void getConnectivitySnapshot().then((snap) => {
+            if (mounted && snap) setConnectivitySnapshot(snap);
+          });
+        }
+      },
+      onConnectivityUpdated: (snap) => {
+        if (mounted) {
+          setConnectivitySnapshot(snap);
+          setConnectorStatus(snap.connector);
+        }
+      },
+      onOpenNotificationCenter: () => {
+        if (mounted) {
+          setActiveTab("notifications");
+        }
+      },
+      onNotificationHistorySynced: (snapshot) => {
+        if (!mounted) return;
+        setHistoryNotifications(snapshot.notifications);
+        setMutedUntilByApp(snapshot.mutedUntilByApp);
       },
     });
 
@@ -308,6 +387,12 @@ export function AuraStudioApp() {
       <nav className="relative z-10 flex gap-2 border-b border-white/10 px-6 pt-3">
         {(
           [
+            {
+              id: "notifications",
+              label: `Notifikasi (${historyNotifications.length})`,
+              icon: Bell,
+            },
+            { id: "connectivity", label: "Konektivitas", icon: Activity },
             { id: "visual", label: "Visual & Glow", icon: Palette },
             { id: "privacy", label: "Privacy Shield", icon: Shield },
             { id: "custom", label: "Custom Script", icon: Code2 },
@@ -336,6 +421,52 @@ export function AuraStudioApp() {
 
       {/* Main Scrollable Content */}
       <main className="aura-stack-scroll relative z-10 flex-1 overflow-y-auto px-6 py-5">
+        {activeTab === "notifications" && (
+          <NotificationCenterTab
+            notifications={historyNotifications}
+            mutedUntilByApp={mutedUntilByApp}
+            onDismissLocal={(id) =>
+              dispatchNotificationCenterAction({ type: "dismiss", id })
+            }
+            onClearAll={() =>
+              dispatchNotificationCenterAction({ type: "clear" })
+            }
+            onMuteApp={(app) =>
+              dispatchNotificationCenterAction({ type: "mute", app })
+            }
+            onUnmuteApp={(app) =>
+              dispatchNotificationCenterAction({ type: "unmute", app })
+            }
+          />
+        )}
+
+        {activeTab === "connectivity" && (
+          <ConnectivityDashboardTab
+            snapshot={connectivitySnapshot}
+            onRefresh={() => {
+              void getConnectivitySnapshot().then((snap) => {
+                if (snap) setConnectivitySnapshot(snap);
+              });
+            }}
+            onConnectorControl={(action) => {
+              void controlWindowsConnector(action).then((snap) => {
+                if (snap) setConnectivitySnapshot(snap);
+              });
+            }}
+            onBridgeControl={(action) => {
+              void controlLocalBridge(action).then((snap) => {
+                if (snap) setConnectivitySnapshot(snap);
+              });
+            }}
+            onRequestWinAccess={() => {
+              void requestWindowsNotificationAccess();
+            }}
+            onReconcileNotifications={() => {
+              void reconcileWindowsNotifications();
+            }}
+          />
+        )}
+
         {activeTab === "visual" && (
           <div className="mx-auto flex max-w-3xl flex-col gap-5">
             {/* 6 Presets */}
@@ -674,6 +805,95 @@ export function AuraStudioApp() {
                   ))
                 )}
               </div>
+            </section>
+
+            <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 backdrop-blur-md">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-[13px] font-semibold text-white">
+                    Windows 11 Native Connector
+                  </h2>
+                  <p className="text-[11px] text-zinc-400">
+                    Listener resmi WinRT UserNotificationListener (MSIX)
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void requestWindowsNotificationAccess()}
+                    className="rounded-xl border border-blue-400/35 bg-blue-500/15 px-3 py-1.5 text-[11.5px] font-medium text-blue-200 transition-colors hover:bg-blue-500/25 cursor-pointer"
+                  >
+                    Minta Izin Notifikasi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void reconcileWindowsNotifications()}
+                    className="rounded-xl border border-white/15 bg-white/[0.05] px-3 py-1.5 text-[11.5px] font-medium text-zinc-200 transition-colors hover:bg-white/10 cursor-pointer"
+                  >
+                    Sinkronkan
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 rounded-xl border border-white/10 bg-black/25 p-3 text-[11.5px] sm:grid-cols-3">
+                <div>
+                  <span className="text-zinc-400">Status: </span>
+                  <span
+                    className={[
+                      "font-semibold",
+                      connectorStatus?.state === "allowed"
+                        ? "text-emerald-300"
+                        : connectorStatus?.state === "denied" ||
+                            connectorStatus?.state === "revoked" ||
+                            connectorStatus?.state === "error" ||
+                            connectorStatus?.state === "no_package_identity"
+                          ? "text-rose-300"
+                          : "text-amber-300",
+                    ].join(" ")}
+                  >
+                    {connectorStatus?.state ?? "memuat..."}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-zinc-400">Identitas MSIX: </span>
+                  <span className="font-medium text-zinc-100">
+                    {connectorStatus
+                      ? connectorStatus.packagedIdentity
+                        ? "Terpaket"
+                        : "Unpackaged"
+                      : "-"}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-zinc-400">AccessStatus: </span>
+                  <span className="font-medium text-zinc-100">
+                    {connectorStatus?.accessStatus ?? "-"}
+                  </span>
+                </div>
+              </div>
+
+              <p className="mt-2.5 text-[11.5px] leading-relaxed text-zinc-300">
+                {connectorStatus?.message ??
+                  "Memeriksa status Windows Notification Listener..."}
+              </p>
+              <div className="mt-2 rounded-xl border border-white/8 bg-black/20 px-3 py-2 text-[11px] text-zinc-300">
+                <span className="text-zinc-400">Windows Focus / DND: </span>
+                <span className="font-medium text-white">
+                  {connectorStatus?.focusSupported
+                    ? connectorStatus.focusState
+                    : "Tidak didukung / tidak tersedia"}
+                </span>
+                {connectorStatus?.focusMessage && (
+                  <p className="mt-0.5 text-[10.5px] text-zinc-400">
+                    {connectorStatus.focusMessage}
+                  </p>
+                )}
+              </div>
+              {connectorStatus?.hresult && (
+                <p className="mt-1 text-[10.5px] font-mono text-zinc-500">
+                  HRESULT: {connectorStatus.hresult}
+                </p>
+              )}
             </section>
           </div>
         )}
