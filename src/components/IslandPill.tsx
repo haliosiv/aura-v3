@@ -510,8 +510,8 @@ export function IslandPill() {
         aria-label="Aura V3 Luminous Island"
         className={[
           isMinimizedLine
-            ? "pointer-events-auto relative z-10 cursor-pointer px-5 pt-0.5 pb-2.5 outline-none"
-            : "luminous-glass-shell pointer-events-auto relative z-10 text-zinc-100 outline-none transition-[border-color,box-shadow] duration-200",
+            ? "pointer-events-auto relative z-10 cursor-pointer px-5 pt-0 pb-2.5 outline-none"
+            : "luminous-glass-shell pointer-events-auto relative z-10 mt-2 text-zinc-100 outline-none transition-[border-color,box-shadow] duration-200",
           !isMinimizedLine && activeMode === "idle" ? "cursor-pointer" : "",
           !isMinimizedLine ? motionClass : "",
           animationsPaused ? "aura-animations-paused" : "",
@@ -607,11 +607,11 @@ export function IslandPill() {
               title="Arahkan kursor untuk membuka Aura V3"
             >
               <span
-                className="block h-[5px] w-[96px] rounded-full border border-white/20"
+                className="block h-[4px] w-[104px] rounded-b-full border-x border-b border-white/20"
                 style={{
-                  background: `linear-gradient(90deg, ${resolvedColor}CC, ${resolvedSecondary}CC)`,
+                  background: `linear-gradient(90deg, ${resolvedColor}D9, ${resolvedSecondary}D9)`,
                   boxShadow: glowEnabled
-                    ? `0 2px 10px ${hexToRgba(resolvedColor, 0.45)}`
+                    ? `0 2px 10px ${hexToRgba(resolvedColor, 0.5)}`
                     : undefined,
                 }}
               />

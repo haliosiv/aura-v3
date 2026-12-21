@@ -15,7 +15,7 @@ export function App() {
   return (
     <main
       ref={overlayRef}
-      className="pointer-events-none relative flex h-screen w-screen items-start justify-center bg-transparent px-8 pt-1.5 pb-8"
+      className="pointer-events-none relative flex h-screen w-screen items-start justify-center bg-transparent px-8 pt-0 pb-8"
     >
       <IslandPill />
       {import.meta.env.DEV && <DevSimulator constraintsRef={overlayRef} />}
