@@ -41,6 +41,7 @@ type PillCssVars = CSSProperties & {
 };
 
 const SLEEP_IDLE_DELAY_MS = 30_000;
+const DIM_IDLE_DELAY_MS = 5_000;
 
 interface BatteryManagerLike extends EventTarget {
   charging: boolean;
@@ -50,7 +51,9 @@ interface BatteryManagerLike extends EventTarget {
 export function IslandPill() {
   const pillRef = useRef<HTMLDivElement | null>(null);
   const sleepTimerRef = useRef<number | undefined>(undefined);
+  const dimTimerRef = useRef<number | undefined>(undefined);
   const [isHovered, setIsHovered] = useState(false);
+  const [isDimmed, setIsDimmed] = useState(false);
   const [isSleeping, setIsSleeping] = useState(false);
   const [isDocHidden, setIsDocHidden] = useState(() =>
     typeof document !== "undefined" ? document.hidden : false,
@@ -95,7 +98,15 @@ export function IslandPill() {
       window.clearTimeout(sleepTimerRef.current);
       sleepTimerRef.current = undefined;
     }
+    if (dimTimerRef.current !== undefined) {
+      window.clearTimeout(dimTimerRef.current);
+      dimTimerRef.current = undefined;
+    }
     if (activeMode === "idle" && !presentationMode && !isHovered) {
+      dimTimerRef.current = window.setTimeout(() => {
+        dimTimerRef.current = undefined;
+        setIsDimmed(true);
+      }, DIM_IDLE_DELAY_MS);
       sleepTimerRef.current = window.setTimeout(() => {
         sleepTimerRef.current = undefined;
         setIsSleeping(true);
@@ -104,12 +115,14 @@ export function IslandPill() {
   }, [activeMode, isHovered, presentationMode]);
 
   const wakeIsland = useCallback(() => {
+    setIsDimmed(false);
     setIsSleeping(false);
     scheduleIdleSleep();
   }, [scheduleIdleSleep]);
 
   useEffect(() => {
     if (activeMode !== "idle" || presentationMode || isHovered) {
+      setIsDimmed(false);
       setIsSleeping(false);
     }
     scheduleIdleSleep();
@@ -117,6 +130,10 @@ export function IslandPill() {
       if (sleepTimerRef.current !== undefined) {
         window.clearTimeout(sleepTimerRef.current);
         sleepTimerRef.current = undefined;
+      }
+      if (dimTimerRef.current !== undefined) {
+        window.clearTimeout(dimTimerRef.current);
+        dimTimerRef.current = undefined;
       }
     };
   }, [activeMode, isHovered, presentationMode, scheduleIdleSleep]);
@@ -598,9 +615,15 @@ export function IslandPill() {
               key="archetype-minimized-line"
               layout
               initial={{ opacity: 0, scaleX: 0.75 }}
-              animate={{ opacity: isSleeping ? 0.45 : 0.92, scaleX: 1 }}
+              animate={{
+                opacity: isSleeping ? 0.14 : isDimmed ? 0.28 : 0.92,
+                scaleX: 1,
+              }}
               exit={{ opacity: 0, scaleX: 0.85 }}
-              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              transition={{
+                opacity: { duration: 0.3, ease: "linear" },
+                default: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
+              }}
               className="flex items-center justify-center"
               title="Arahkan kursor untuk membuka Aura V3"
             >

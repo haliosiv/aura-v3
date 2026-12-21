@@ -167,7 +167,10 @@ function resolveAssetPath(filename: string): string {
 }
 
 function positionIslandTopCenter(win: BrowserWindow): void {
-  const { workArea } = screen.getPrimaryDisplay();
+  const cursorPoint = screen.getCursorScreenPoint();
+  const activeDisplay =
+    screen.getDisplayNearestPoint(cursorPoint) ?? screen.getPrimaryDisplay();
+  const { workArea } = activeDisplay;
   const x = Math.round(workArea.x + (workArea.width - ISLAND_WIDTH) / 2);
   const y = Math.round(workArea.y + TOP_OFFSET_PX);
   win.setPosition(x, y);
@@ -443,8 +446,19 @@ function createIslandWindow(): BrowserWindow {
   win.setIgnoreMouseEvents(true, { forward: true });
   lastIgnoreMouse = true;
 
+  let hasPresentedFirstFrame = false;
   win.once("ready-to-show", () => {
+    hasPresentedFirstFrame = true;
     if (!presentationMode) {
+      positionIslandTopCenter(win);
+      win.showInactive();
+      win.setAlwaysOnTop(true, "screen-saver");
+    }
+  });
+
+  win.webContents.once("did-finish-load", () => {
+    if (!hasPresentedFirstFrame && !win.isDestroyed() && !presentationMode) {
+      positionIslandTopCenter(win);
       win.showInactive();
       win.setAlwaysOnTop(true, "screen-saver");
     }
