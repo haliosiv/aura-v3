@@ -525,7 +525,7 @@ export function IslandPill() {
         aria-label="Aura V3 Luminous Island"
         className={[
           isMinimizedLine
-            ? "pointer-events-auto relative z-10 cursor-pointer px-6 pt-0 pb-3 outline-none"
+            ? "pointer-events-auto relative z-10 flex min-h-[34px] min-w-[144px] cursor-pointer items-start justify-center px-6 pt-0 pb-3 outline-none"
             : "luminous-glass-shell pointer-events-auto relative z-10 pt-0 text-zinc-100 outline-none transition-[border-color,box-shadow] duration-200",
           !isMinimizedLine && activeMode === "idle" ? "cursor-pointer" : "",
           !isMinimizedLine ? motionClass : "",
@@ -601,52 +601,47 @@ export function IslandPill() {
 
       {/* Morphing Archetype Content */}
       <div className="relative z-10">
-        <AnimatePresence mode="wait" initial={false}>
-          {activeMode === "message" ? (
-            <SmartMessageIsland key="archetype-message" />
-          ) : activeMode === "media" ? (
-            <LiveMediaIsland key="archetype-media" />
-          ) : activeMode === "system" ? (
-            <SystemStateIsland key="archetype-system" />
-          ) : activeMode === "stack" ? (
-            <LuminousStackIsland key="archetype-stack" />
-          ) : isMinimizedLine ? (
-            <motion.div
-              key="archetype-minimized-line"
-              layout
-              initial={{ opacity: 0, scaleX: 0.75 }}
-              animate={{
-                opacity: isSleeping ? 0.14 : isDimmed ? 0.28 : 0.92,
-                scaleX: 1,
+        {activeMode === "message" ? (
+          <SmartMessageIsland key="archetype-message" />
+        ) : activeMode === "media" ? (
+          <LiveMediaIsland key="archetype-media" />
+        ) : activeMode === "system" ? (
+          <SystemStateIsland key="archetype-system" />
+        ) : activeMode === "stack" ? (
+          <LuminousStackIsland key="archetype-stack" />
+        ) : isMinimizedLine ? (
+          <motion.div
+            key="archetype-minimized-line"
+            initial={{ opacity: 0, scaleX: 0.75 }}
+            animate={{
+              opacity: isSleeping ? 0.14 : isDimmed ? 0.28 : 0.92,
+              scaleX: 1,
+            }}
+            transition={{
+              opacity: { duration: 0.3, ease: "linear" },
+              default: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
+            }}
+            className="flex items-center justify-center"
+            title="Arahkan kursor untuk membuka Aura V3"
+          >
+            <span
+              className="block h-[4px] w-[104px] rounded-b-full border-x border-b border-white/20"
+              style={{
+                background: `linear-gradient(90deg, ${resolvedColor}D9, ${resolvedSecondary}D9)`,
+                boxShadow: glowEnabled
+                  ? `0 2px 10px ${hexToRgba(resolvedColor, 0.5)}`
+                  : undefined,
               }}
-              exit={{ opacity: 0, scaleX: 0.85 }}
-              transition={{
-                opacity: { duration: 0.3, ease: "linear" },
-                default: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
-              }}
-              className="flex items-center justify-center"
-              title="Arahkan kursor untuk membuka Aura V3"
-            >
-              <span
-                className="block h-[4px] w-[104px] rounded-b-full border-x border-b border-white/20"
-                style={{
-                  background: `linear-gradient(90deg, ${resolvedColor}D9, ${resolvedSecondary}D9)`,
-                  boxShadow: glowEnabled
-                    ? `0 2px 10px ${hexToRgba(resolvedColor, 0.5)}`
-                    : undefined,
-                }}
-              />
-            </motion.div>
-          ) : (
-            <motion.div
-              key="archetype-idle"
-              layout
-              initial={{ opacity: 0, scale: 0.9, filter: "blur(5px)" }}
-              animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
-              exit={{ opacity: 0, scale: 0.92, filter: "blur(4px)" }}
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              className="flex items-center gap-2.5 px-4 py-2"
-            >
+            />
+          </motion.div>
+        ) : (
+          <motion.div
+            key="archetype-idle"
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            className="flex items-center gap-2.5 px-4 py-2"
+          >
               <span className="relative flex h-2.5 w-2.5 items-center justify-center">
                 <span
                   className={[
@@ -717,7 +712,6 @@ export function IslandPill() {
               </AnimatePresence>
             </motion.div>
           )}
-        </AnimatePresence>
       </div>
       </motion.div>
     </div>

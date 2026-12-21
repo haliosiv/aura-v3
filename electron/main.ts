@@ -417,6 +417,7 @@ function createIslandWindow(): BrowserWindow {
     frame: false,
     thickFrame: false,
     roundedCorners: false,
+    autoHideMenuBar: true,
     transparent: true,
     alwaysOnTop: true,
     skipTaskbar: true,
@@ -449,6 +450,7 @@ function createIslandWindow(): BrowserWindow {
   let hasPresentedFirstFrame = false;
   win.once("ready-to-show", () => {
     hasPresentedFirstFrame = true;
+    win.setTitle("");
     if (!presentationMode) {
       positionIslandTopCenter(win);
       win.showInactive();
